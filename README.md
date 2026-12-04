@@ -71,6 +71,20 @@ $count = $db->table('orders')->where('status', 'paid')->count();
 $page = $db->table('posts')->where('published', true)->paginate(perPage: 15, page: 2);
 ```
 
+`whereLike()`, `orWhereLike()` and `whereNotLike()` match case-insensitively by default and
+compile to `LIKE BINARY` (MySQL) or `LIKE` (PostgreSQL) when `caseSensitive: true` is passed;
+SQLite, whose `LIKE` is case-insensitive only, refuses that with a `QueryException`. On MySQL the
+default follows the column's collation: a `utf8mb4_bin` column still matches case-sensitively.
+
+`insertGetId()` returns an `int`. For a key of any other type — a UUID made by a column default —
+`insertGetKey()` returns it as a string, through the same write path, or an empty string when no key
+was generated (PostgreSQL and SQLite read it back with `RETURNING`; MySQL can only report an
+auto-increment key):
+
+```php
+$id = $db->table('posts')->insertGetKey(['title' => 'Hello']);  // '01a23ebe-4718-7c7c-…'
+```
+
 ### Schema and migrations
 
 A migration returns an anonymous class extending `Migration`:

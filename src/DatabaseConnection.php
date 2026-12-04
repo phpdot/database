@@ -486,19 +486,53 @@ final class DatabaseConnection
      */
     public function insertGetId(string $sql, array $bindings = [], string $sequence = 'id'): int
     {
+        $id = $this->insertReturning($sql, $bindings, $sequence);
+
+        return is_numeric($id) ? (int) $id : 0;
+    }
+
+    /**
+     * Execute an INSERT and return the key it generated, as a string, so a text
+     * key such as a UUID survives. MySQL has no RETURNING: only an auto-increment key comes back.
+     *
+     * @param string $sql The compiled INSERT statement (possibly with RETURNING)
+     * @param array<int<0, max>|string, mixed> $bindings Parameter bindings
+     * @param string $column The key column (used to read RETURNING)
+     *
+     * @throws QueryException When the statement fails
+     *
+     * @return string The key, or an empty string when none came back
+     */
+    public function insertGetKey(string $sql, array $bindings = [], string $column = 'id'): string
+    {
+        $key = $this->insertReturning($sql, $bindings, $column);
+
+        return is_scalar($key) ? (string) $key : '';
+    }
+
+    /**
+     * The shared body of insertGetId() and insertGetKey(): the write, its log, and the raw key.
+     *
+     * @param string $sql The compiled INSERT statement (possibly with RETURNING)
+     * @param array<int<0, max>|string, mixed> $bindings Parameter bindings
+     * @param string $sequence The generated column name (used to read RETURNING)
+     *
+     * @throws QueryException When the statement fails
+     *
+     * @return mixed The key the driver reported, or null when none was generated
+     */
+    private function insertReturning(string $sql, array $bindings, string $sequence): mixed
+    {
         if ($this->pretending) {
             $this->pretendQueries[] = $sql;
 
-            return 0;
+            return null;
         }
 
         $start = microtime(true);
 
         try {
-            /**
-             * @var int
-             */
-            return $this->runOnWrite(function (DbalConnection $conn) use ($sql, $bindings, $sequence, $start): int {
+            return $this->runOnWrite(function (DbalConnection $conn) use ($sql, $bindings, $sequence, $start): mixed {
                 if (stripos($sql, ' returning ') !== false) {
                     $row = $conn->executeQuery($sql, $bindings, $this->paramTypes($bindings))->fetchAssociative();
                     $id = is_array($row)
@@ -507,13 +541,14 @@ final class DatabaseConnection
                 } else {
                     $conn->executeStatement($sql, $bindings, $this->paramTypes($bindings));
                     $native = $conn->getNativeConnection();
-                    $id = $native instanceof PDO ? $native->lastInsertId() : null;
+                    $generated = $native instanceof PDO ? $native->lastInsertId() : false;
+                    $id = is_string($generated) && $generated !== '' && $generated !== '0' ? $generated : null;
                 }
 
                 $time = (microtime(true) - $start) * 1000;
                 $this->logQuery($sql, $bindings, $time);
 
-                return is_numeric($id) ? (int) $id : 0;
+                return $id;
             });
         } catch (DbalException $e) {
             throw QueryException::executionFailed($sql, $bindings, $e->getMessage(), $e);

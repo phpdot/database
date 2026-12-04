@@ -76,4 +76,28 @@ final class QueryBuilderTest extends PostgreSqlTestCase
 
         self::assertSame(0, $this->db->table('users')->count());
     }
+
+    #[Test]
+    public function insertGetKeyReturnsAUuidMadeByTheDatabase(): void
+    {
+        $this->db->unprepared('CREATE TABLE posts (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), title TEXT NOT NULL)');
+
+        $key = $this->db->table('posts')->insertGetKey(['title' => 'First']);
+
+        self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $key);
+        self::assertSame('First', $this->db->table('posts')->where('id', $key)->value('title'));
+        self::assertSame(0, $this->db->table('posts')->insertGetId(['title' => 'Second']));
+        self::assertTrue($this->db->hasModifiedRecords());
+    }
+
+    #[Test]
+    public function whereLikeIsCaseInsensitiveUnlessAsked(): void
+    {
+        $this->createUsersTable();
+        $this->seedUsers();
+
+        self::assertSame(['Alice'], $this->db->table('users')->whereLike('name', '%ali%')->pluck('name'));
+        self::assertSame([], $this->db->table('users')->whereLike('name', '%ali%', caseSensitive: true)->pluck('name'));
+        self::assertSame(['Alice'], $this->db->table('users')->whereLike('name', '%Ali%', caseSensitive: true)->pluck('name'));
+    }
 }

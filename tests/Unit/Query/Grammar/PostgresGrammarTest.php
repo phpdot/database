@@ -277,4 +277,33 @@ final class PostgresGrammarTest extends TestCase
     {
         self::assertSame('TRUNCATE TABLE "users" RESTART IDENTITY CASCADE', $this->grammar->compileTruncate('users'));
     }
+
+    #[Test]
+    public function likeDefaultsToCaseInsensitive(): void
+    {
+        $sql = $this->grammar->compileSelect([
+            'columns' => ['*'],
+            'from' => 'users',
+            'wheres' => [
+                ['type' => 'like', 'column' => 'name', 'value' => '?', 'not' => false, 'boolean' => 'and'],
+            ],
+        ]);
+
+        self::assertSame('SELECT * FROM "users" WHERE "name" ILIKE ?', $sql);
+    }
+
+
+    #[Test]
+    public function notLikeDefaultsToCaseInsensitive(): void
+    {
+        $sql = $this->grammar->compileSelect([
+            'columns' => ['*'],
+            'from' => 'users',
+            'wheres' => [
+                ['type' => 'like', 'column' => 'name', 'value' => '?', 'not' => true, 'boolean' => 'and'],
+            ],
+        ]);
+
+        self::assertSame('SELECT * FROM "users" WHERE "name" NOT ILIKE ?', $sql);
+    }
 }

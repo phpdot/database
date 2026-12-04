@@ -15,6 +15,8 @@ declare(strict_types=1);
 
 namespace PHPdot\Database\Query\Grammar;
 
+use PHPdot\Database\Exception\QueryException;
+
 final class SqliteGrammar extends Grammar
 {
     /**
@@ -292,15 +294,19 @@ final class SqliteGrammar extends Grammar
     }
 
     /**
-     * Compile a LIKE WHERE clause.
-     *
-     * SQLite LIKE is case-insensitive by default for ASCII characters.
-     * Case sensitivity is not configurable via SQL syntax alone.
+     * Compile a LIKE WHERE clause. SQLite's LIKE is case-insensitive for ASCII
+     * only and cannot be made sensitive per query, so a sensitive match is refused.
      *
      * @param array<string, mixed> $where The where clause definition
+     *
+     * @throws QueryException When a case-sensitive match is asked for
      */
     protected function compileLikeWhere(array $where): string
     {
+        if (($where['caseSensitive'] ?? false) === true) {
+            throw QueryException::unsupported('case-sensitive LIKE', 'sqlite');
+        }
+
         /**
          * @var string $column
          */

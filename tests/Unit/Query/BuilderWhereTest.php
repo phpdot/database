@@ -398,4 +398,28 @@ final class BuilderWhereTest extends TestCase
 
         self::assertSame([18, 65], $builder->getBindings());
     }
+
+    #[Test]
+    public function whereLikeCaseSensitive(): void
+    {
+        $sql = $this->builder()->whereLike('name', '%John%', caseSensitive: true)->toSql();
+
+        self::assertSame('SELECT * FROM `users` WHERE `name` LIKE BINARY ?', $sql);
+    }
+
+    #[Test]
+    public function orWhereLikeCaseSensitive(): void
+    {
+        $sql = $this->builder()->whereLike('name', '%john%')->orWhereLike('email', '%John%', caseSensitive: true)->toSql();
+
+        self::assertSame('SELECT * FROM `users` WHERE `name` LIKE ? OR `email` LIKE BINARY ?', $sql);
+    }
+
+    #[Test]
+    public function whereNotLikeCaseSensitive(): void
+    {
+        $sql = $this->builder()->whereNotLike('name', '%Admin%', caseSensitive: true)->toSql();
+
+        self::assertSame('SELECT * FROM `users` WHERE `name` NOT LIKE BINARY ?', $sql);
+    }
 }

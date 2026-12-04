@@ -730,20 +730,23 @@ final class Builder
     }
 
     /**
-     * Add a WHERE LIKE clause to the query.
+     * Add a WHERE LIKE clause to the query, case-insensitive unless asked
+     * otherwise (MySQL by its column collation); SQLite refuses a case-sensitive match.
      *
      * @param string $column The column name
      * @param string $value The LIKE pattern
+     * @param bool $caseSensitive Whether letter case must match
      *
      * @return Builder
      */
-    public function whereLike(string $column, string $value): self
+    public function whereLike(string $column, string $value, bool $caseSensitive = false): self
     {
         $this->wheres[] = [
             'type' => 'like',
             'column' => $column,
             'value' => '?',
             'not' => false,
+            'caseSensitive' => $caseSensitive,
             'boolean' => 'and',
         ];
         $this->addBindings([$value], 'where');
@@ -762,16 +765,18 @@ final class Builder
      *
      * @param string $column The column name
      * @param string $value The LIKE pattern
+     * @param bool $caseSensitive Whether letter case must match
      *
      * @return Builder
      */
-    public function orWhereLike(string $column, string $value): self
+    public function orWhereLike(string $column, string $value, bool $caseSensitive = false): self
     {
         $this->wheres[] = [
             'type' => 'like',
             'column' => $column,
             'value' => '?',
             'not' => false,
+            'caseSensitive' => $caseSensitive,
             'boolean' => 'or',
         ];
         $this->addBindings([$value], 'where');
@@ -784,16 +789,18 @@ final class Builder
      *
      * @param string $column The column name
      * @param string $value The LIKE pattern
+     * @param bool $caseSensitive Whether letter case must match
      *
      * @return Builder
      */
-    public function whereNotLike(string $column, string $value): self
+    public function whereNotLike(string $column, string $value, bool $caseSensitive = false): self
     {
         $this->wheres[] = [
             'type' => 'like',
             'column' => $column,
             'value' => '?',
             'not' => true,
+            'caseSensitive' => $caseSensitive,
             'boolean' => 'and',
         ];
         $this->addBindings([$value], 'where');
@@ -1767,6 +1774,23 @@ final class Builder
         $bindings = $this->extractInsertBindings($values);
 
         return $this->connection->insertGetId($sql, $bindings, $sequence);
+    }
+
+    /**
+     * Insert a row and return its key as a string, so a text key made by the
+     * column's default survives where insertGetId() would return 0.
+     *
+     * @param array<string, mixed> $values Column-value pairs to insert
+     * @param string $column The key column to return
+     *
+     * @return string The key, or an empty string when none came back
+     */
+    public function insertGetKey(array $values, string $column = 'id'): string
+    {
+        $sql = $this->grammar->compileInsertGetId($this->getTable(), $values, $column);
+        $bindings = $this->extractInsertBindings($values);
+
+        return $this->connection->insertGetKey($sql, $bindings, $column);
     }
 
     /**

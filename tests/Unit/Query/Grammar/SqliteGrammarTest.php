@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PHPdot\Database\Tests\Unit\Query\Grammar;
 
+use PHPdot\Database\Exception\QueryException;
 use PHPdot\Database\Query\Grammar\SqliteGrammar;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -264,5 +265,20 @@ final class SqliteGrammarTest extends TestCase
         ]);
 
         self::assertSame('SELECT * FROM "users" WHERE "active" = ? ORDER BY "name" ASC LIMIT 10 OFFSET 5', $sql);
+    }
+
+    #[Test]
+    public function caseSensitiveLikeIsRefused(): void
+    {
+        $this->expectException(QueryException::class);
+        $this->expectExceptionMessage('Case-sensitive LIKE is not supported by the sqlite driver.');
+
+        $this->grammar->compileSelect([
+            'columns' => ['*'],
+            'from' => 'users',
+            'wheres' => [
+                ['type' => 'like', 'column' => 'name', 'value' => '?', 'not' => false, 'caseSensitive' => true, 'boolean' => 'and'],
+            ],
+        ]);
     }
 }

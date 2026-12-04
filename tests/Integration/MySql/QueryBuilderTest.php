@@ -880,4 +880,45 @@ final class QueryBuilderTest extends MySqlTestCase
         self::assertFalse($stopped);
         self::assertSame(1, $processed);
     }
+
+
+    #[Test]
+    public function insertGetKeyReturnsAnAutoIncrementKeyAsString(): void
+    {
+        $this->createUsersTable();
+
+        $key = $this->db->table('users')->insertGetKey(['name' => 'Keyed', 'email' => 'keyed@example.com']);
+
+        self::assertSame('1', $key);
+    }
+
+    #[Test]
+    public function insertGetKeyAnswersAnEmptyStringWhenNoKeyWasGenerated(): void
+    {
+        $this->db->unprepared('CREATE TABLE tokens (code VARCHAR(16) PRIMARY KEY, title VARCHAR(64) NOT NULL)');
+
+        self::assertSame('', $this->db->table('tokens')->insertGetKey(['code' => 'A1', 'title' => 'None']));
+    }
+
+    #[Test]
+    public function whereLikeIsCaseInsensitiveUnlessAsked(): void
+    {
+        $this->createUsersTable();
+        $this->seedUsers();
+
+        self::assertSame(['Alice'], $this->db->table('users')->whereLike('name', '%ALI%')->pluck('name'));
+        self::assertSame([], $this->db->table('users')->whereLike('name', '%ALI%', caseSensitive: true)->pluck('name'));
+        self::assertSame(['Alice'], $this->db->table('users')->whereLike('name', '%Ali%', caseSensitive: true)->pluck('name'));
+    }
+
+    #[Test]
+    public function whereLikeFollowsTheColumnCollationUnlessForced(): void
+    {
+        $this->db->unprepared('CREATE TABLE codes (id INT AUTO_INCREMENT PRIMARY KEY, code VARCHAR(16) COLLATE utf8mb4_bin NOT NULL)');
+        $this->db->table('codes')->insertBatch([['code' => 'abc'], ['code' => 'ABC']]);
+
+        self::assertSame(['abc'], $this->db->table('codes')->whereLike('code', '%abc%')->pluck('code'));
+        self::assertSame(['ABC'], $this->db->table('codes')->whereLike('code', '%ABC%')->pluck('code'));
+        self::assertSame(['abc'], $this->db->table('codes')->whereLike('code', '%abc%', caseSensitive: true)->pluck('code'));
+    }
 }

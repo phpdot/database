@@ -7,6 +7,7 @@ namespace PHPdot\Database\Tests\Integration\Sqlite;
 use PHPdot\Contracts\Pagination\CursorPaginator;
 use PHPdot\Contracts\Pagination\Paginator;
 use PHPdot\Database\Exception\InvalidCursorException;
+use PHPdot\Database\Exception\QueryException;
 use PHPdot\Database\Query\Expression;
 use PHPdot\Database\Result\ResultSet;
 use PHPUnit\Framework\Attributes\Test;
@@ -685,5 +686,67 @@ final class QueryBuilderTest extends SqliteTestCase
         self::assertSame([1, 1], $query->getBindings());
         self::assertSame(4, $query->count());
         self::assertSame(4, $query->paginate(1, 2)->total);
+    }
+
+    #[Test]
+    public function insertGetKeyReturnsAnIntegerKeyAsString(): void
+    {
+        $key = $this->db->table('users')->insertGetKey(['name' => 'Keyed', 'email' => 'keyed@example.com']);
+
+        self::assertSame('1', $key);
+    }
+
+    #[Test]
+    public function insertGetKeyReturnsATextKeyMadeByTheDatabase(): void
+    {
+        $this->db->unprepared("CREATE TABLE notes (id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))), body TEXT NOT NULL)");
+
+        $key = $this->db->table('notes')->insertGetKey(['body' => 'hello']);
+
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $key);
+        self::assertSame('hello', $this->db->table('notes')->where('id', $key)->value('body'));
+    }
+
+    #[Test]
+    public function insertGetKeyIsAWrite(): void
+    {
+        $this->db->reset();
+        self::assertFalse($this->db->hasModifiedRecords());
+
+        $this->db->table('users')->insertGetKey(['name' => 'Written', 'email' => 'written@example.com']);
+
+        self::assertTrue($this->db->hasModifiedRecords());
+    }
+
+    #[Test]
+    public function insertGetKeyIsOnlyRecordedWhilePretending(): void
+    {
+        $queries = $this->db->pretend(function (): void {
+            self::assertSame('', $this->db->table('users')->insertGetKey(['name' => 'Ghost', 'email' => 'ghost@example.com']));
+        });
+
+        self::assertCount(1, $queries);
+        self::assertStringContainsString('RETURNING "id"', $queries[0]);
+        self::assertSame(0, $this->db->table('users')->count());
+    }
+
+    #[Test]
+    public function whereLikeIsCaseInsensitive(): void
+    {
+        $this->seedUsers();
+
+        self::assertSame(['Alice'], $this->db->table('users')->whereLike('name', '%ALI%')->pluck('name'));
+    }
+
+
+    #[Test]
+    public function whereLikeRefusesACaseSensitiveMatch(): void
+    {
+        $this->seedUsers();
+
+        $this->expectException(QueryException::class);
+        $this->expectExceptionMessage('Case-sensitive LIKE is not supported by the sqlite driver.');
+
+        $this->db->table('users')->whereLike('name', '%Ali%', caseSensitive: true)->get();
     }
 }

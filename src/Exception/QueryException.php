@@ -114,4 +114,21 @@ final class QueryException extends DatabaseException
             sprintf('Query timed out (SQL: %s)', $sql),
         );
     }
+
+    /**
+     * Build an exception for a query feature the driver cannot express.
+     *
+     * @param string $feature What was asked for
+     * @param string $driver The driver that cannot do it
+     *
+     * @return QueryException
+     */
+    public static function unsupported(string $feature, string $driver): self
+    {
+        return new self(
+            '',
+            [],
+            sprintf('%s is not supported by the %s driver.', ucfirst($feature), $driver),
+        );
+    }
 }

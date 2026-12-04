@@ -242,9 +242,8 @@ final class PostgresGrammar extends Grammar
     }
 
     /**
-     * Compile a LIKE WHERE clause.
-     *
-     * PostgreSQL uses ILIKE for case-insensitive matching.
+     * Compile a LIKE WHERE clause: ILIKE for the default case-insensitive match,
+     * LIKE only when a case-sensitive one is asked for.
      *
      * @param array<string, mixed> $where The where clause definition
      */
@@ -265,7 +264,7 @@ final class PostgresGrammar extends Grammar
         /**
          * @var bool $caseSensitive
          */
-        $caseSensitive = $where['caseSensitive'] ?? true;
+        $caseSensitive = $where['caseSensitive'] ?? false;
 
         $keyword = $caseSensitive ? 'LIKE' : 'ILIKE';
 
