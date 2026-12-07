@@ -5,8 +5,9 @@ declare(strict_types=1);
 /**
  * Runs and rolls back database migrations.
  *
- * Scans a directory for migration files, compares with the repository
- * to find pending migrations, and executes them in order.
+ * Reads the migration files under a root, flat or in year and month folders,
+ * compares them with the repository to find pending migrations, and executes
+ * them oldest name first.
  *
  * @author Omar Hamdan <omar@phpdot.com>
  * @license MIT
@@ -26,10 +27,12 @@ final class Migrator
      *
      * @param DatabaseConnection $connection The database connection
      * @param MigrationRepository $repository The migration state repository
+     * @param MigrationFiles $files Finds the migration files under a root
      */
     public function __construct(
         private readonly DatabaseConnection $connection,
         private readonly MigrationRepository $repository,
+        private readonly MigrationFiles $files = new MigrationFiles(),
     ) {}
 
     /**
@@ -45,9 +48,9 @@ final class Migrator
     {
         $this->ensureRepository();
 
-        $files = $this->getMigrationFiles($path);
+        $files = $this->files->under($path);
         $ran = $this->repository->getRan();
-        $pending = array_diff($files, $ran);
+        $pending = array_diff(array_keys($files), $ran);
 
         if ($pending === []) {
             return [];
@@ -58,7 +61,7 @@ final class Migrator
         $executed = [];
 
         foreach ($pending as $migration) {
-            $this->runMigration($path, $migration, $schema, 'up');
+            $this->runMigration($files, $migration, $schema, 'up');
             $this->repository->log($migration, $batch);
             $executed[] = $migration;
         }
@@ -85,12 +88,13 @@ final class Migrator
             return [];
         }
 
+        $files = $this->files->under($path);
         $schema = $this->connection->schema();
         $rolledBack = [];
 
         foreach ($migrations as $migration) {
             try {
-                $this->runMigration($path, $migration, $schema, 'down');
+                $this->runMigration($files, $migration, $schema, 'down');
             } catch (Throwable $e) {
                 throw MigrationException::rollbackFailed($migration, $e->getMessage());
             }
@@ -117,12 +121,13 @@ final class Migrator
 
         $ran = $this->repository->getRan();
         $reversed = array_reverse($ran);
+        $files = $this->files->under($path);
         $schema = $this->connection->schema();
         $rolledBack = [];
 
         foreach ($reversed as $migration) {
             try {
-                $this->runMigration($path, $migration, $schema, 'down');
+                $this->runMigration($files, $migration, $schema, 'down');
             } catch (Throwable $e) {
                 throw MigrationException::rollbackFailed($migration, $e->getMessage());
             }
@@ -145,10 +150,9 @@ final class Migrator
     {
         $this->ensureRepository();
 
-        $files = $this->getMigrationFiles($path);
         $ran = $this->repository->getRan();
 
-        return array_values(array_diff($files, $ran));
+        return array_values(array_diff(array_keys($this->files->under($path)), $ran));
     }
 
     /**
@@ -158,14 +162,14 @@ final class Migrator
      *
      * @param string $path The directory containing migration files
      *
-     * @return list<string>
+     * @return array<string, string> Migration name to its file path
      */
     private function pendingWithoutRepository(string $path): array
     {
-        $files = $this->getMigrationFiles($path);
+        $files = $this->files->under($path);
         $ran = $this->repository->repositoryExists() ? $this->repository->getRan() : [];
 
-        return array_values(array_diff($files, $ran));
+        return array_diff_key($files, array_flip($ran));
     }
 
     /**
@@ -183,22 +187,17 @@ final class Migrator
      */
     public function pretend(string $path): array
     {
-        $pending = $this->pendingWithoutRepository($path);
         $result = [];
 
-        foreach ($pending as $migration) {
-            $queries = $this->connection->pretend(function () use ($path, $migration): void {
-                $filePath = rtrim($path, '/') . '/' . $migration . '.php';
+        foreach ($this->pendingWithoutRepository($path) as $migration => $filePath) {
+            $queries = $this->connection->pretend(function () use ($filePath): void {
+                /**
+                 * @var Migration|mixed $instance
+                 */
+                $instance = require $filePath;
 
-                if (file_exists($filePath)) {
-                    /**
-                     * @var Migration|mixed $instance
-                     */
-                    $instance = require $filePath;
-
-                    if ($instance instanceof Migration) {
-                        $instance->up($this->connection->schema());
-                    }
+                if ($instance instanceof Migration) {
+                    $instance->up($this->connection->schema());
                 }
             });
 
@@ -236,10 +235,9 @@ final class Migrator
         $this->ensureRepository();
 
         $ran = $this->repository->getRan();
-        $files = $this->getMigrationFiles($path);
         $result = [];
 
-        foreach ($files as $name) {
+        foreach (array_keys($this->files->under($path)) as $name) {
             $result[] = [
                 'migration' => $name,
                 'status' => in_array($name, $ran, true) ? 'ran' : 'pending',
@@ -263,40 +261,9 @@ final class Migrator
     }
 
     /**
-     * Get sorted migration file names from a directory.
-     *
-     * @param string $path The directory path
-     *
-     * @return list<string>
-     */
-    private function getMigrationFiles(string $path): array
-    {
-        $realPath = realpath($path);
-
-        if ($realPath === false || !is_dir($realPath)) {
-            return [];
-        }
-
-        $files = glob($realPath . '/*.php');
-
-        if ($files === false) {
-            return [];
-        }
-
-        sort($files);
-
-        $names = [];
-        foreach ($files as $file) {
-            $names[] = pathinfo($file, PATHINFO_FILENAME);
-        }
-
-        return $names;
-    }
-
-    /**
      * Run a single migration's up or down method.
      *
-     * @param string $path The directory containing migration files
+     * @param array<string, string> $files Migration name to its file path
      * @param string $migration The migration file name (without extension)
      * @param SchemaBuilder $schema The schema builder
      * @param string $direction Either 'up' or 'down'
@@ -305,12 +272,12 @@ final class Migrator
      *
      * @return void
      */
-    private function runMigration(string $path, string $migration, SchemaBuilder $schema, string $direction): void
+    private function runMigration(array $files, string $migration, SchemaBuilder $schema, string $direction): void
     {
-        $filePath = rtrim($path, '/') . '/' . $migration . '.php';
+        $filePath = $files[$migration] ?? null;
 
-        if (!file_exists($filePath)) {
-            throw MigrationException::migrationFailed($migration, 'Migration file not found: ' . $filePath);
+        if ($filePath === null) {
+            throw MigrationException::migrationFailed($migration, 'Migration file not found');
         }
 
         /**

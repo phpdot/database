@@ -31,6 +31,18 @@ final class MigrationException extends DatabaseException
     }
 
     /**
+     * Build an exception for a migrations folder that breaks the layout rule.
+     *
+     * @param string $reason What was found, and where
+     *
+     * @return self
+     */
+    public static function brokenLayout(string $reason): self
+    {
+        return new self($reason);
+    }
+
+    /**
      * Build an exception for a migrations table that could not be created.
      *
      * @return self When the migrations table could not be created

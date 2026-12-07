@@ -122,6 +122,18 @@ $migrator->rollback(__DIR__ . '/migrations');
 $migrator->pretend(__DIR__ . '/migrations');  // dry run, returns the SQL
 ```
 
+Migration files sit flat under the root or in year and month folders, and are run oldest name first
+whichever folder holds them, so one `run()` is one batch:
+
+```
+database/migrations/2026/11/2026_11_12_000001_a_person_signs_in.php
+database/migrations/2026/12/2026_12_01_000001_a_person_holds_a_session.php
+```
+
+The layout is always checked, and a tree that breaks it throws a `MigrationException` before anything runs:
+every name starts with a date (`YYYY_MM_DD_HHMMSS_snake_name.php`), a file in `YYYY/MM/` carries that year and
+month, a folder under the root is a year and holds only month folders, and no name exists twice.
+
 ### Transactions
 
 ```php
