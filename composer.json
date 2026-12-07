@@ -22,8 +22,11 @@
     "require": {
         "php": ">=8.5",
         "doctrine/dbal": "^4.4",
+        "phpdot/console": "^0.7",
         "phpdot/contracts": "^0.7",
-        "psr/log": "^3.0"
+        "phpdot/path": "^0.7",
+        "psr/log": "^3.0",
+        "symfony/console": "^8.0"
     },
     "require-dev": {
         "friendsofphp/php-cs-fixer": "^3.94",
