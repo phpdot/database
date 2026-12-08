@@ -31,6 +31,8 @@ use RuntimeException;
 
 final class Builder
 {
+    private const string WINDOW_SORT = 'phpdot_window_sort_value';
+
     /**
      * @var list<string|Expression>
      */
@@ -1683,7 +1685,12 @@ final class Builder
      * see. When `sort` is the key itself no lookup runs and any key value is a place in the order, so a deleted
      * row is still a cursor. `around` a row that is not in this list is an empty window.
      *
-     * The window sets the order and the limit itself, so the query must carry no order, limit, offset or union.
+     * The window sets the order and the limit itself, so the query must carry no order, limit, offset or union;
+     * and it walks rows by their key, so none of groupBy, having or distinct either.
+     *
+     * `more_before` after an `after` cursor, and `more_after` after a `before` one, are true without a read: the
+     * cursor row itself lies that way. Only when `sort` is the key and the cursor row has been deleted can nothing
+     * be there, and the next read that way then comes back empty.
      *
      * @param int $perPage The most rows one window holds
      * @param string|null $before Walk back from the row with this key
@@ -1694,7 +1701,7 @@ final class Builder
      * @param string $key The unique column that breaks ties and names a row
      * @param bool $fromEnd With no cursor, open at the list's last rows instead of its first
      *
-     * @throws InvalidArgumentException If more than one cursor is given, perPage is below one, or the query is ordered or limited
+     * @throws InvalidArgumentException If more than one cursor is given, perPage is below one, direction is neither asc nor desc, or the query is ordered, limited, grouped or distinct
      * @throws InvalidCursorException If the row of `before` or `after` is not in this list
      *
      * @return WindowPaginator<array<string, mixed>>
@@ -1721,9 +1728,16 @@ final class Builder
             throw new InvalidArgumentException('windowPaginate() sets the order and the limit itself: the query must carry no orderBy, limit, offset or union.');
         }
 
-        $resolved = $direction instanceof Direction
-            ? $direction
-            : (strtolower($direction) === 'desc' ? Direction::Desc : Direction::Asc);
+        if ($this->groups !== [] || $this->havings !== [] || $this->distinct) {
+            throw new InvalidArgumentException('windowPaginate() walks rows by their key: the query must carry no groupBy, having or distinct.');
+        }
+
+        $resolved = $direction instanceof Direction ? $direction : Direction::tryFrom(strtolower($direction));
+
+        if ($resolved === null) {
+            throw new InvalidArgumentException('A window reads asc or desc.');
+        }
+
         $forward = $resolved === Direction::Asc;
         $by = [
             'sort' => $sort instanceof Expression ? $sort->value : $this->grammar->wrap($sort),
@@ -1797,12 +1811,11 @@ final class Builder
     {
         $lookup = clone $this;
         $lookup->bindings['select'] = [];
-        $lookup->columns = [new Expression($by['sort'] . ' AS window_sort')];
-        $lookup->distinct = false;
+        $lookup->columns = [new Expression($by['sort'] . ' AS ' . self::WINDOW_SORT)];
 
         $row = $lookup->whereRaw($by['key'] . ' = ?', [$cursor])->limit(1)->get()->all()[0] ?? null;
 
-        return $row === null ? null : ['sort' => $row['window_sort'] ?? null, 'key' => $cursor];
+        return $row === null ? null : ['sort' => $row[self::WINDOW_SORT] ?? null, 'key' => $cursor];
     }
 
     /**
@@ -1815,15 +1828,15 @@ final class Builder
     private function windowAround(array $by, bool $forward, string $around, int $perPage): WindowPaginator
     {
         $lookup = clone $this;
-        $lookup->columns = [...($lookup->columns === [] ? ['*'] : $lookup->columns), new Expression($by['sort'] . ' AS window_sort')];
+        $lookup->columns = [...($lookup->columns === [] ? ['*'] : $lookup->columns), new Expression($by['sort'] . ' AS ' . self::WINDOW_SORT)];
         $row = $lookup->whereRaw($by['key'] . ' = ?', [$around])->limit(1)->get()->all()[0] ?? null;
 
         if ($row === null) {
             return new WindowPaginator([], $perPage, false, false);
         }
 
-        $from = ['sort' => $row['window_sort'] ?? null, 'key' => $around];
-        unset($row['window_sort']);
+        $from = ['sort' => $row[self::WINDOW_SORT] ?? null, 'key' => $around];
+        unset($row[self::WINDOW_SORT]);
 
         $back = intdiv($perPage - 1, 2);
         [$earlier, $moreBefore] = $this->windowWalk($by, !$forward, $from, $back);
@@ -1885,9 +1898,10 @@ final class Builder
     /**
      * The condition for rows past `from`, by sort value and then by key, with NULL as the smallest sort value.
      *
-     * Written as a row comparison, `(sort, key) > (?, ?)`, which an index on (sort, key) answers; the same bound
-     * spelled with OR is read row by row. A NULL sort value never passes a row comparison, which is right going up
-     * (NULL is the smallest); going down, windowWalk() reads the NULL rows in a second read, after the others.
+     * Written as a row comparison, `(sort, key) > (?, ?)`, which PostgreSQL and SQLite answer from an index on
+     * (sort, key); MySQL compares row by row there and uses the index for the order only. A NULL sort value never
+     * passes a row comparison, which is right going up (NULL is the smallest). Going down from a row that has a
+     * sort value never comes here: windowWalk() reads those rows itself, then the NULL rows in a second read.
      *
      * @param array{sort: string, key: string, keyed: bool} $by
      * @param array{sort: mixed, key: mixed} $from
@@ -1910,9 +1924,7 @@ final class Builder
                 : ["({$sort} IS NULL AND {$key} < ?)", [$from['key']]];
         }
 
-        return $larger
-            ? ["({$sort}, {$key}) > (?, ?)", [$from['sort'], $from['key']]]
-            : ["(({$sort}, {$key}) < (?, ?) OR {$sort} IS NULL)", [$from['sort'], $from['key']]];
+        return ["({$sort}, {$key}) > (?, ?)", [$from['sort'], $from['key']]];
     }
 
     /**

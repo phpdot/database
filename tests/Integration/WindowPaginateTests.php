@@ -241,6 +241,54 @@ trait WindowPaginateTests
     }
 
     #[Test]
+    public function aGroupedHavingOrDistinctQueryIsRefused(): void
+    {
+        $table = fn(): \PHPdot\Database\Query\Builder => $this->windowDb()->table('window_rows');
+
+        foreach ([
+            'groupBy' => $table()->groupBy('rank'),
+            'groupByRaw' => $table()->groupByRaw('active'),
+            'having' => $table()->having('id', '>', 1),
+            'distinct' => $table()->distinct(),
+        ] as $what => $query) {
+            try {
+                $query->windowPaginate(3);
+                self::fail("A query with {$what} was walked.");
+            } catch (InvalidArgumentException $refused) {
+                self::assertStringContainsString('windowPaginate()', $refused->getMessage(), $what);
+            }
+        }
+    }
+
+    #[Test]
+    public function aDirectionThatIsNeitherAscNorDescIsRefused(): void
+    {
+        foreach (['descending', 'down', '', 'ASC;'] as $direction) {
+            try {
+                $this->windowDb()->table('window_rows')->windowPaginate(3, direction: $direction);
+                self::fail("Direction '{$direction}' was read as one.");
+            } catch (InvalidArgumentException $refused) {
+                self::assertStringContainsString('asc', $refused->getMessage());
+            }
+        }
+    }
+
+    #[Test]
+    public function aColumnTheQueryNamesWindowSortIsKept(): void
+    {
+        $window = $this->windowDb()->table('window_rows')
+            ->select(['id', new Expression('title AS window_sort')])
+            ->windowPaginate(3, around: '5', sort: 'rank');
+
+        self::assertSame([3, 5, 9], $this->ids($window));
+        self::assertSame(['Echo', 'Bravo', 'india'], array_column($window->items, 'window_sort'));
+
+        foreach ($window->items as $row) {
+            self::assertSame(['id', 'window_sort'], array_keys($row));
+        }
+    }
+
+    #[Test]
     public function aWindowOfNoRowsIsRefused(): void
     {
         $this->expectException(InvalidArgumentException::class);

@@ -82,7 +82,10 @@ ordered by `sort` (a column or an `Expression`) and then by `key`, with NULL as 
 engine. The cursor row of `before`/`after` is looked up with the query's own wheres: a row that is not in the
 list — deleted, filtered out, or another tenant's — throws the same `InvalidCursorException` in every case,
 unless `sort` is the key itself. Catch it and reload the list from its start, or `around` a row the reader can
-see. `around` a row outside the list answers an empty window. The query must carry no order or limit.
+see. `around` a row outside the list answers an empty window. The query must carry no order, limit, offset, union,
+groupBy, having or distinct, and `direction` is `asc` or `desc`. After `after`, `more_before` is true without a
+read (and `more_after` after `before`): the cursor row lies that way. Only on a key-ordered list whose cursor row
+was deleted can that side be empty.
 
 `whereLike()`, `orWhereLike()` and `whereNotLike()` match case-insensitively by default and
 compile to `LIKE BINARY` (MySQL) or `LIKE` (PostgreSQL) when `caseSensitive: true` is passed;
