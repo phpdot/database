@@ -19,19 +19,36 @@ use PHPdot\Database\Exception\MigrationException;
 final class MigrationCreator
 {
     /**
+     * Length of the "YYYY_MM_DD_HHMMSS_" prefix of a migration name.
+     */
+    private const int DATE_LENGTH = 18;
+
+    /**
      * Create a new migration file.
      *
-     * @param string $name The migration name (e.g. "create_users_table")
+     * The name is converted to snake case, so "CreateUsersTable", "create users table" and
+     * "create-users-table" all become "create_users_table".
+     *
+     * @param string $name The migration name as typed
      * @param string $path The directory to create the file in
      * @param string $table The table name for the migration stub
      * @param bool $create Whether this is a create table migration (vs. alter)
      *
-     * @throws MigrationException When the file cannot be created
+     * @throws MigrationException When the name cannot be a migration name, is already taken
+     *                            by a migration under the path, or the file cannot be created
      *
      * @return string The full path to the created migration file
      */
     public function create(string $name, string $path, string $table = '', bool $create = false): string
     {
+        $name = $this->snakeName($name);
+
+        foreach (array_keys(new MigrationFiles()->under($path)) as $existing) {
+            if (substr($existing, self::DATE_LENGTH) === $name) {
+                throw MigrationException::nameTaken($name, $existing);
+            }
+        }
+
         $fileName = $this->getFileName($name);
         $filePath = rtrim($path, '/') . '/' . $fileName . '.php';
 
@@ -53,6 +70,28 @@ final class MigrationCreator
         }
 
         return $filePath;
+    }
+
+    /**
+     * Convert the typed name to snake case.
+     *
+     * @param string $typed The migration name as typed
+     *
+     * @throws MigrationException When the result is empty, starts with a digit, or holds
+     *                            anything but lower-case letters, digits and underscores
+     *
+     * @return string
+     */
+    private function snakeName(string $typed): string
+    {
+        $words = preg_replace('/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/', '_', trim($typed)) ?? '';
+        $name = trim(strtolower(preg_replace('/[\s\-_]+/', '_', $words) ?? ''), '_');
+
+        if (preg_match('/^[a-z][a-z0-9_]*$/D', $name) !== 1) {
+            throw MigrationException::invalidName($typed);
+        }
+
+        return $name;
     }
 
     /**

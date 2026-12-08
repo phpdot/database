@@ -137,6 +137,10 @@ The layout is always checked, and a tree that breaks it throws a `MigrationExcep
 every name starts with a date (`YYYY_MM_DD_HHMMSS_snake_name.php`), a file in `YYYY/MM/` carries that year and
 month, a folder under the root is a year and holds only month folders, and no name exists twice.
 
+`MigrationCreator::create()` writes a new migration file and returns its path. The name is converted to snake
+case (`CreateUsersTable`, `create users table` and `create-users-table` all become `create_users_table`); a name
+that cannot become one, or that another migration under the path already carries, throws a `MigrationException`.
+
 `database:migrate` runs the pending migrations under the `database` path of the `phpdot/path` registry
 (`{database}/migrations`); `--status` lists every migration with its batch, and `--pretend` prints the SQL
 without changing anything.

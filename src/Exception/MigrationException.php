@@ -43,6 +43,34 @@ final class MigrationException extends DatabaseException
     }
 
     /**
+     * Build an exception for a typed name that cannot become a migration name.
+     *
+     * @param string $typed The name as typed
+     *
+     * @return self
+     */
+    public static function invalidName(string $typed): self
+    {
+        return new self(sprintf(
+            "'%s' cannot be a migration name: after converting to snake case it must start with a letter and hold only a-z, 0-9 and _.",
+            $typed,
+        ));
+    }
+
+    /**
+     * Build an exception for a migration name another migration already carries.
+     *
+     * @param string $name The snake-case name
+     * @param string $existing The migration that carries it
+     *
+     * @return self
+     */
+    public static function nameTaken(string $name, string $existing): self
+    {
+        return new self(sprintf("A migration named '%s' already exists: %s.", $name, $existing));
+    }
+
+    /**
      * Build an exception for a migrations table that could not be created.
      *
      * @return self When the migrations table could not be created
