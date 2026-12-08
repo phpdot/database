@@ -286,6 +286,20 @@ final class PostgresGrammar extends Grammar
     }
 
     /**
+     * Compile one ORDER BY term that places NULLs as the smallest value.
+     *
+     * PostgreSQL sorts NULL as the LARGEST value by default, the opposite of
+     * MySQL, SQLite and MongoDB, so the placement is said out loud.
+     *
+     * @param string $sql The wrapped column or raw expression
+     * @param string $direction ASC or DESC
+     */
+    public function compileNullsSmallestOrder(string $sql, string $direction): string
+    {
+        return $sql . ' ' . $direction . ($direction === 'DESC' ? ' NULLS LAST' : ' NULLS FIRST');
+    }
+
+    /**
      * Wrap a JSON path selector for PostgreSQL. Object keys use the -> / ->>
      * operators (the last segment uses ->> to return text) and [index]
      * accessors use the integer form.

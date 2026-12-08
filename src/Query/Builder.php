@@ -20,6 +20,7 @@ use Generator;
 use InvalidArgumentException;
 use PHPdot\Contracts\Pagination\CursorPaginator;
 use PHPdot\Contracts\Pagination\Paginator;
+use PHPdot\Contracts\Pagination\WindowPaginator;
 use PHPdot\Database\DatabaseConnection;
 use PHPdot\Database\Exception\InvalidCursorException;
 use PHPdot\Database\Exception\RecordNotFoundException;
@@ -1665,6 +1666,254 @@ final class Builder
         }
 
         return new CursorPaginator($items, $perPage, $cursor, $hasMore, $nextCursor);
+    }
+
+    /**
+     * Paginate the query as a window: one unbroken stretch, walked from a row the reader already holds.
+     *
+     * `before` walks back from a row, `after` walks on from one, `around` puts one in the middle; with none, the
+     * window opens at the list's first rows, or at its last with `fromEnd`. The list is ordered by `sort` in
+     * `direction`, then by `key` among equals, so two rows never swap places between two reads; NULL is the
+     * smallest sort value on every engine. One extra row each way says whether the list goes on — never a count —
+     * and `items` hold AT MOST `perPage` rows, in reading order however they were walked.
+     *
+     * The row of `before`/`after` is looked up by its key WITHOUT this query's wheres, so a row edited out of a
+     * search still has its place in the order; only a row that no longer exists at all throws. When `sort` is the
+     * key itself no lookup runs, and a deleted row is still a cursor. `around` a row that is not in this list is
+     * an empty window, and the caller opens the list at its start instead.
+     *
+     * The window sets the order and the limit itself, so the query must carry no order, limit, offset or union.
+     *
+     * @param int $perPage The most rows one window holds
+     * @param string|null $before Walk back from the row with this key
+     * @param string|null $after Walk on from the row with this key
+     * @param string|null $around Center the window on the row with this key
+     * @param string|Expression $sort The column or expression the list is ordered by
+     * @param Direction|string $direction The list's reading direction
+     * @param string $key The unique column that breaks ties and names a row
+     * @param bool $fromEnd With no cursor, open at the list's last rows instead of its first
+     *
+     * @throws InvalidArgumentException If more than one cursor is given, perPage is below one, or the query is ordered or limited
+     * @throws InvalidCursorException If the row of `before` or `after` no longer exists
+     *
+     * @return WindowPaginator<array<string, mixed>>
+     */
+    public function windowPaginate(
+        int $perPage = 15,
+        null|string $before = null,
+        null|string $after = null,
+        null|string $around = null,
+        string|Expression $sort = 'id',
+        Direction|string $direction = Direction::Asc,
+        string $key = 'id',
+        bool $fromEnd = false,
+    ): WindowPaginator {
+        if (count(array_filter([$before, $after, $around], static fn(null|string $one): bool => $one !== null)) > 1) {
+            throw new InvalidArgumentException('A window walks from one cursor: give before, after or around, not more than one.');
+        }
+
+        if ($perPage < 1) {
+            throw new InvalidArgumentException('A window holds at least one row.');
+        }
+
+        if ($this->orders !== [] || $this->limitValue !== null || $this->offsetValue !== null || $this->unions !== []) {
+            throw new InvalidArgumentException('windowPaginate() sets the order and the limit itself: the query must carry no orderBy, limit, offset or union.');
+        }
+
+        $resolved = $direction instanceof Direction
+            ? $direction
+            : (strtolower($direction) === 'desc' ? Direction::Desc : Direction::Asc);
+        $forward = $resolved === Direction::Asc;
+        $by = [
+            'sort' => $sort instanceof Expression ? $sort->value : $this->grammar->wrap($sort),
+            'key' => $this->grammar->wrap($key),
+            'keyed' => !$sort instanceof Expression && $sort === $key,
+        ];
+        $grouped = $this->windowGrouped();
+
+        if ($around !== null) {
+            return $grouped->windowAround($by, $forward, $around, $perPage);
+        }
+
+        $cursor = $before ?? $after;
+
+        if ($cursor === null) {
+            if ($fromEnd) {
+                [$rows, $more] = $grouped->windowWalk($by, !$forward, null, $perPage);
+
+                return new WindowPaginator(array_reverse($rows), $perPage, $more, false);
+            }
+
+            [$rows, $more] = $grouped->windowWalk($by, $forward, null, $perPage);
+
+            return new WindowPaginator($rows, $perPage, false, $more);
+        }
+
+        $from = $by['keyed'] ? ['sort' => $cursor, 'key' => $cursor] : $this->windowCursor($by, $cursor);
+
+        if ($from === null) {
+            throw new InvalidCursorException('The window cursor names a row that no longer exists.');
+        }
+
+        if ($after !== null) {
+            [$rows, $more] = $grouped->windowWalk($by, $forward, $from, $perPage);
+
+            return new WindowPaginator($rows, $perPage, true, $more);
+        }
+
+        [$rows, $more] = $grouped->windowWalk($by, !$forward, $from, $perPage);
+
+        return new WindowPaginator(array_reverse($rows), $perPage, $more, true);
+    }
+
+    /**
+     * This query with its wheres held in one group, so a bound added after them cannot be split by an OR among them.
+     */
+    private function windowGrouped(): self
+    {
+        $query = clone $this;
+
+        if ($query->wheres !== []) {
+            $query->wheres = [[
+                'type' => 'nested',
+                'query' => substr($this->grammar->compileWheres($this->wheres), 6),
+                'not' => false,
+                'boolean' => 'and',
+            ]];
+        }
+
+        return $query;
+    }
+
+    /**
+     * The sort value and key of the row a window walks from, read without this query's wheres; null when it is gone.
+     *
+     * @param array{sort: string, key: string, keyed: bool} $by
+     *
+     * @return array{sort: mixed, key: mixed}|null
+     */
+    private function windowCursor(array $by, string $cursor): null|array
+    {
+        $lookup = clone $this;
+        $lookup->wheres = [];
+        $lookup->bindings['where'] = [];
+        $lookup->bindings['select'] = [];
+        $lookup->columns = [new Expression($by['sort'] . ' AS window_sort')];
+        $lookup->distinct = false;
+
+        $row = $lookup->whereRaw($by['key'] . ' = ?', [$cursor])->limit(1)->get()->all()[0] ?? null;
+
+        return $row === null ? null : ['sort' => $row['window_sort'] ?? null, 'key' => $cursor];
+    }
+
+    /**
+     * A window with one row of THIS list in the middle: two walks from it, each with its own extra row.
+     *
+     * @param array{sort: string, key: string, keyed: bool} $by
+     *
+     * @return WindowPaginator<array<string, mixed>>
+     */
+    private function windowAround(array $by, bool $forward, string $around, int $perPage): WindowPaginator
+    {
+        $lookup = clone $this;
+        $lookup->columns = [...($lookup->columns === [] ? ['*'] : $lookup->columns), new Expression($by['sort'] . ' AS window_sort')];
+        $row = $lookup->whereRaw($by['key'] . ' = ?', [$around])->limit(1)->get()->all()[0] ?? null;
+
+        if ($row === null) {
+            return new WindowPaginator([], $perPage, false, false);
+        }
+
+        $from = ['sort' => $row['window_sort'] ?? null, 'key' => $around];
+        unset($row['window_sort']);
+
+        $back = intdiv($perPage - 1, 2);
+        [$earlier, $moreBefore] = $this->windowWalk($by, !$forward, $from, $back);
+        [$later, $moreAfter] = $this->windowWalk($by, $forward, $from, $perPage - 1 - $back);
+
+        return new WindowPaginator([...array_reverse($earlier), $row, ...$later], $perPage, $moreBefore, $moreAfter);
+    }
+
+    /**
+     * Up to `count` rows past a row, toward larger or smaller sort values, and whether one more lies beyond them.
+     *
+     * @param array{sort: string, key: string, keyed: bool} $by
+     * @param array{sort: mixed, key: mixed}|null $from
+     *
+     * @return array{0: list<array<string, mixed>>, 1: bool}
+     */
+    private function windowWalk(array $by, bool $larger, null|array $from, int $count): array
+    {
+        $order = $larger ? 'ASC' : 'DESC';
+
+        if (!$larger && $from !== null && !$by['keyed'] && $from['sort'] !== null) {
+            $rows = $this->windowRead($by, $order, ["({$by['sort']}, {$by['key']}) < (?, ?)", [$from['sort'], $from['key']]], $count + 1);
+
+            if (count($rows) <= $count) {
+                $rows = [...$rows, ...$this->windowRead($by, $order, ["{$by['sort']} IS NULL", []], $count + 1 - count($rows))];
+            }
+        } else {
+            $rows = $this->windowRead($by, $order, $from === null ? null : $this->windowBound($by, $larger, $from), $count + 1);
+        }
+
+        $more = count($rows) > $count;
+
+        return [$more ? array_slice($rows, 0, $count) : $rows, $more];
+    }
+
+    /**
+     * One read of a walk: the rows past a bound, in the walk's order, at most `limit` of them.
+     *
+     * @param array{sort: string, key: string, keyed: bool} $by
+     * @param array{0: string, 1: list<mixed>}|null $bound
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function windowRead(array $by, string $order, null|array $bound, int $limit): array
+    {
+        $query = clone $this;
+
+        if ($bound !== null) {
+            $query->whereRaw($bound[0], $bound[1]);
+        }
+
+        if (!$by['keyed']) {
+            $query->orderByRaw($this->grammar->compileNullsSmallestOrder($by['sort'], $order));
+        }
+
+        return $query->orderByRaw($by['key'] . ' ' . $order)->limit($limit)->get()->all();
+    }
+
+    /**
+     * The condition for rows past `from`, by sort value and then by key, with NULL as the smallest sort value.
+     *
+     * Written as a row comparison, `(sort, key) > (?, ?)`, which an index on (sort, key) answers; the same bound
+     * spelled with OR is read row by row. A NULL sort value never passes a row comparison, which is right going up
+     * (NULL is the smallest); going down, windowWalk() reads the NULL rows in a second read, after the others.
+     *
+     * @param array{sort: string, key: string, keyed: bool} $by
+     * @param array{sort: mixed, key: mixed} $from
+     *
+     * @return array{0: string, 1: list<mixed>}
+     */
+    private function windowBound(array $by, bool $larger, array $from): array
+    {
+        $sort = $by['sort'];
+        $key = $by['key'];
+        $past = $larger ? '>' : '<';
+
+        if ($by['keyed']) {
+            return ["{$key} {$past} ?", [$from['key']]];
+        }
+
+        if ($from['sort'] === null) {
+            return $larger
+                ? ["({$sort} IS NOT NULL OR ({$sort} IS NULL AND {$key} > ?))", [$from['key']]]
+                : ["({$sort} IS NULL AND {$key} < ?)", [$from['key']]];
+        }
+
+        return $larger
+            ? ["({$sort}, {$key}) > (?, ?)", [$from['sort'], $from['key']]]
+            : ["(({$sort}, {$key}) < (?, ?) OR {$sort} IS NULL)", [$from['sort'], $from['key']]];
     }
 
     /**

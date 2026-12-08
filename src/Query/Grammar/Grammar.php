@@ -1419,4 +1419,20 @@ abstract class Grammar
     {
         return 'RAND()';
     }
+
+    /**
+     * Compile one ORDER BY term that places NULLs as the smallest value.
+     *
+     * A window walks by comparison, so NULL needs one fixed place: first going
+     * up, last going down — where MySQL, SQLite and MongoDB already put it.
+     *
+     * @param string $sql The wrapped column or raw expression
+     * @param string $direction ASC or DESC
+     *
+     * @return string
+     */
+    public function compileNullsSmallestOrder(string $sql, string $direction): string
+    {
+        return $sql . ' ' . $direction;
+    }
 }

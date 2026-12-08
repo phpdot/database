@@ -72,7 +72,16 @@ $db->table('users')->where('id', 1)->update(['active' => false]);
 $count = $db->table('orders')->where('status', 'paid')->count();
 
 $page = $db->table('posts')->where('published', true)->paginate(perPage: 15, page: 2);
+$window = $db->table('messages')->where('space_id', $spaceId)->windowPaginate(perPage: 50, before: $oldestShownId);
 ```
+
+`windowPaginate()` walks a list from a row the reader already holds — `before`, `after` or `around` its key —
+instead of by page number, and answers a `WindowPaginator`: the rows in reading order, at most `perPage` of
+them, with `more_before` and `more_after` read from one extra row each way, never from a count. The list is
+ordered by `sort` (a column or an `Expression`) and then by `key`, with NULL as the smallest value on every
+engine. The cursor row of `before`/`after` is looked up without the query's wheres, so a row edited out of a
+search keeps its place; a row that no longer exists throws `InvalidCursorException`, unless `sort` is the key
+itself. `around` a row outside the list answers an empty window. The query must carry no order or limit.
 
 `whereLike()`, `orWhereLike()` and `whereNotLike()` match case-insensitively by default and
 compile to `LIKE BINARY` (MySQL) or `LIKE` (PostgreSQL) when `caseSensitive: true` is passed;
