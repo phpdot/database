@@ -79,9 +79,10 @@ $window = $db->table('messages')->where('space_id', $spaceId)->windowPaginate(pe
 instead of by page number, and answers a `WindowPaginator`: the rows in reading order, at most `perPage` of
 them, with `more_before` and `more_after` read from one extra row each way, never from a count. The list is
 ordered by `sort` (a column or an `Expression`) and then by `key`, with NULL as the smallest value on every
-engine. The cursor row of `before`/`after` is looked up without the query's wheres, so a row edited out of a
-search keeps its place; a row that no longer exists throws `InvalidCursorException`, unless `sort` is the key
-itself. `around` a row outside the list answers an empty window. The query must carry no order or limit.
+engine. The cursor row of `before`/`after` is looked up with the query's own wheres: a row that is not in the
+list — deleted, filtered out, or another tenant's — throws the same `InvalidCursorException` in every case,
+unless `sort` is the key itself. Catch it and reload the list from its start, or `around` a row the reader can
+see. `around` a row outside the list answers an empty window. The query must carry no order or limit.
 
 `whereLike()`, `orWhereLike()` and `whereNotLike()` match case-insensitively by default and
 compile to `LIKE BINARY` (MySQL) or `LIKE` (PostgreSQL) when `caseSensitive: true` is passed;

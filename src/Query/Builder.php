@@ -1677,10 +1677,11 @@ final class Builder
      * smallest sort value on every engine. One extra row each way says whether the list goes on — never a count —
      * and `items` hold AT MOST `perPage` rows, in reading order however they were walked.
      *
-     * The row of `before`/`after` is looked up by its key WITHOUT this query's wheres, so a row edited out of a
-     * search still has its place in the order; only a row that no longer exists at all throws. When `sort` is the
-     * key itself no lookup runs, and a deleted row is still a cursor. `around` a row that is not in this list is
-     * an empty window, and the caller opens the list at its start instead.
+     * The row of `before`/`after` is looked up by its key WITH this query's wheres: it must be a row of this very
+     * list. One that is not — deleted, filtered out, or another tenant's — throws the same InvalidCursorException,
+     * with nothing to tell the cases apart; the caller reloads the list from its start, or around a row it can
+     * see. When `sort` is the key itself no lookup runs and any key value is a place in the order, so a deleted
+     * row is still a cursor. `around` a row that is not in this list is an empty window.
      *
      * The window sets the order and the limit itself, so the query must carry no order, limit, offset or union.
      *
@@ -1694,7 +1695,7 @@ final class Builder
      * @param bool $fromEnd With no cursor, open at the list's last rows instead of its first
      *
      * @throws InvalidArgumentException If more than one cursor is given, perPage is below one, or the query is ordered or limited
-     * @throws InvalidCursorException If the row of `before` or `after` no longer exists
+     * @throws InvalidCursorException If the row of `before` or `after` is not in this list
      *
      * @return WindowPaginator<array<string, mixed>>
      */
@@ -1749,10 +1750,10 @@ final class Builder
             return new WindowPaginator($rows, $perPage, false, $more);
         }
 
-        $from = $by['keyed'] ? ['sort' => $cursor, 'key' => $cursor] : $this->windowCursor($by, $cursor);
+        $from = $by['keyed'] ? ['sort' => $cursor, 'key' => $cursor] : $grouped->windowCursor($by, $cursor);
 
         if ($from === null) {
-            throw new InvalidCursorException('The window cursor names a row that no longer exists.');
+            throw new InvalidCursorException('The window cursor names no row of this list.');
         }
 
         if ($after !== null) {
@@ -1786,7 +1787,7 @@ final class Builder
     }
 
     /**
-     * The sort value and key of the row a window walks from, read without this query's wheres; null when it is gone.
+     * The sort value and key of the row a window walks from, read under this query's wheres; null when it is not in the list.
      *
      * @param array{sort: string, key: string, keyed: bool} $by
      *
@@ -1795,8 +1796,6 @@ final class Builder
     private function windowCursor(array $by, string $cursor): null|array
     {
         $lookup = clone $this;
-        $lookup->wheres = [];
-        $lookup->bindings['where'] = [];
         $lookup->bindings['select'] = [];
         $lookup->columns = [new Expression($by['sort'] . ' AS window_sort')];
         $lookup->distinct = false;

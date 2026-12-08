@@ -138,15 +138,23 @@ trait WindowPaginateTests
     }
 
     #[Test]
-    public function aCursorRowEditedOutOfTheListKeepsItsPlace(): void
+    public function aCursorRowOutsideTheListIsRefusedExactlyLikeOneThatIsGone(): void
     {
-        $order = $this->expected(active: true);
-        $window = $this->windowDb()->table('window_rows')->where('active', 1)
-            ->windowPaginate(2, after: '3', sort: 'rank');
+        $refusal = function (string $cursor, string $way): string {
+            try {
+                $this->windowDb()->table('window_rows')->where('active', 1)->orWhere('title', 'nobody')
+                    ->windowPaginate(...['perPage' => 2, 'sort' => 'rank', $way => $cursor]);
+            } catch (InvalidCursorException $refused) {
+                return $refused::class . '|' . $refused->getMessage() . '|' . $refused->getCode();
+            }
 
-        $at = array_search(5, $order, true);
-        self::assertSame([5, 9], $this->ids($window));
-        self::assertSame(array_slice($order, (int) $at, 2), $this->ids($window));
+            self::fail("A cursor outside the list ({$cursor}) was walked from.");
+        };
+
+        foreach (['after', 'before'] as $way) {
+            self::assertSame($refusal('999', $way), $refusal('3', $way), 'a row the query does not hold, such as another tenant\'s');
+            self::assertSame($refusal('999', $way), $refusal('7', $way));
+        }
     }
 
     #[Test]
