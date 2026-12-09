@@ -173,7 +173,6 @@ $schema->createSchema('notes');                       // one schema per applicat
 $schema->createFunction('control.touch', <<<'PLPGSQL'
     BEGIN
         NEW.modified_at := clock_timestamp();
-        NEW.revision := OLD.revision + 1;
         RETURN NEW;
     END;
     PLPGSQL);                                         // the one place plpgsql is written
@@ -182,7 +181,6 @@ $schema->create('notes.notes', function (Blueprint $table): void {   // "schema.
     $table->uuid('id')->default(new Expression('uuidv7()'))->primary();
     $table->string('title');
     $table->string('status');
-    $table->integer('revision')->default(1);
     $table->timestamp('modified_at', 6)->default(new Expression('clock_timestamp()'));
     $table->timestamp('deleted_at')->nullable();
 
