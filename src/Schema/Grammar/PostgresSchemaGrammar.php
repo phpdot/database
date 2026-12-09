@@ -128,6 +128,7 @@ final class PostgresSchemaGrammar extends SchemaGrammar
     {
         $indexName = $name ?? $this->generateIndexName($table, $columns, $type);
         $wrappedTable = $this->wrapTable($table);
+        $where = $index !== null && $index->getPredicate() !== '' ? ' WHERE (' . $index->getPredicate() . ')' : '';
 
         if ($type === 'fulltext') {
             $language = $index !== null && $index->getLanguage() !== '' ? $index->getLanguage() : 'english';
@@ -137,14 +138,14 @@ final class PostgresSchemaGrammar extends SchemaGrammar
             );
 
             return 'CREATE INDEX ' . $this->wrapColumn($indexName) . ' ON ' . $wrappedTable
-                . ' USING GIN (to_tsvector(' . $this->quoteString($language) . ', ' . $expression . '))';
+                . ' USING GIN (to_tsvector(' . $this->quoteString($language) . ', ' . $expression . '))' . $where;
         }
 
         if ($type === 'spatial') {
             $wrappedColumns = implode(', ', array_map(fn(string $c): string => $this->wrapColumn($c), $columns));
 
             return 'CREATE INDEX ' . $this->wrapColumn($indexName) . ' ON ' . $wrappedTable
-                . ' USING GIST (' . $wrappedColumns . ')';
+                . ' USING GIST (' . $wrappedColumns . ')' . $where;
         }
 
         $wrappedColumns = implode(', ', array_map(fn(string $c): string => $this->wrapColumn($c), $columns));
@@ -152,7 +153,28 @@ final class PostgresSchemaGrammar extends SchemaGrammar
         $using = $index !== null && $index->getAlgorithm() !== '' ? ' USING ' . $index->getAlgorithm() : '';
 
         return 'CREATE ' . $unique . 'INDEX ' . $this->wrapColumn($indexName)
-            . ' ON ' . $wrappedTable . $using . ' (' . $wrappedColumns . ')';
+            . ' ON ' . $wrappedTable . $using . ' (' . $wrappedColumns . ')' . $where;
+    }
+
+    /**
+     * The COMMENT ON INDEX that follows a commented index. An index lives in its table's schema.
+     *
+     * @param IndexDefinition $index The index
+     * @param string $table The unprefixed table name
+     * @param list<string> $columns The indexed columns
+     *
+     * @return list<string>
+     */
+    protected function compileIndexComment(IndexDefinition $index, string $table, array $columns): array
+    {
+        if ($index->getComment() === '') {
+            return [];
+        }
+
+        $schema = $this->schemaOf($table);
+        $name = $index->getName() ?? $this->generateIndexName($table, $columns, $index->getType());
+
+        return ['COMMENT ON INDEX ' . ($schema === null ? '' : $this->wrapColumn($schema) . '.') . $this->wrapColumn($name) . ' IS ' . $this->quoteString($index->getComment())];
     }
 
     /**
@@ -208,14 +230,12 @@ final class PostgresSchemaGrammar extends SchemaGrammar
             $indexColumns = $index->getColumns();
             $columnList = is_array($indexColumns) ? $indexColumns : [$indexColumns];
             $wrappedColumns = implode(', ', array_map(fn(string $c): string => $this->wrapColumn($c), $columnList));
-            $name = $index->getName() ?? $this->generateIndexName($blueprint->getTable(), $columnList, $index->getType());
 
-            if ($index->getType() === 'unique') {
-                $statements[] = 'CREATE UNIQUE INDEX ' . $this->wrapColumn($name) . ' ON ' . $table . ' (' . $wrappedColumns . ')';
-            } elseif ($index->getType() === 'primary') {
+            if ($index->getType() === 'primary') {
                 $statements[] = 'ALTER TABLE ' . $table . ' ADD PRIMARY KEY (' . $wrappedColumns . ')';
             } else {
-                $statements[] = 'CREATE INDEX ' . $this->wrapColumn($name) . ' ON ' . $table . ' (' . $wrappedColumns . ')';
+                $statements[] = $this->compileCreateIndexStatement($index->getType(), $index->getName(), $blueprint->getTable(), $columnList, $index);
+                array_push($statements, ...$this->compileIndexComment($index, $blueprint->getTable(), $columnList));
             }
         }
 

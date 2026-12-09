@@ -19,6 +19,10 @@ final class IndexDefinition
 
     private string $language = '';
 
+    private string $predicate = '';
+
+    private string $comment = '';
+
     /**
      * Define an index of the given type over one or more columns.
      *
@@ -58,6 +62,51 @@ final class IndexDefinition
         $this->language = $language;
 
         return $this;
+    }
+
+    /**
+     * Index only the rows the predicate holds for (a partial index): a unique index on live
+     * rows is `->where('deleted_at IS NULL')`. The predicate is SQL, written as it is.
+     *
+     * @param string $predicate The SQL condition, without WHERE
+     *
+     * @return $this
+     */
+    public function where(string $predicate): self
+    {
+        $this->predicate = $predicate;
+
+        return $this;
+    }
+
+    /**
+     * Say which read the index serves; kept in the database beside the index.
+     *
+     * @param string $comment The comment
+     *
+     * @return $this
+     */
+    public function comment(string $comment): self
+    {
+        $this->comment = $comment;
+
+        return $this;
+    }
+
+    /**
+     * The partial-index predicate, or an empty string.
+     */
+    public function getPredicate(): string
+    {
+        return $this->predicate;
+    }
+
+    /**
+     * The index comment, or an empty string.
+     */
+    public function getComment(): string
+    {
+        return $this->comment;
     }
 
     /**

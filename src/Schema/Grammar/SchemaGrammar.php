@@ -221,6 +221,7 @@ abstract class SchemaGrammar
 
         $name = $index->getName() ?? $this->generateIndexName($table, $columnList, $index->getType());
         $using = $index->getAlgorithm() !== '' ? ' USING ' . $index->getAlgorithm() : '';
+        $this->compileIndexComment($index, $table, $columnList);
 
         return match ($index->getType()) {
             'primary' => 'PRIMARY KEY (' . $wrappedColumns . ')',
@@ -314,6 +315,7 @@ abstract class SchemaGrammar
             $columns = $index->getColumns();
             $columnList = is_array($columns) ? $columns : [$columns];
             $statements[] = $this->compileCreateIndexStatement($index->getType(), $index->getName(), $table, $columnList, $index);
+            array_push($statements, ...$this->compileIndexComment($index, $table, $columnList));
         }
 
         foreach ($blueprint->getColumns() as $column) {
@@ -353,6 +355,31 @@ abstract class SchemaGrammar
 
         return 'CREATE ' . $unique . 'INDEX ' . $this->wrapColumn($indexName)
             . ' ON ' . $this->wrapTable($table) . ' (' . $wrappedColumns . ')';
+    }
+
+    /**
+     * The statements that follow an index's creation: its comment. A driver that cannot make a
+     * partial or commented index refuses here, before anything is created.
+     *
+     * @param IndexDefinition $index The index
+     * @param string $table The unprefixed table name
+     * @param list<string> $columns The indexed columns
+     *
+     * @throws QueryException When the index asks for what the driver cannot do.
+     *
+     * @return list<string>
+     */
+    protected function compileIndexComment(IndexDefinition $index, string $table, array $columns): array
+    {
+        if ($index->getPredicate() !== '') {
+            throw QueryException::unsupported('a partial index', static::DRIVER);
+        }
+
+        if ($index->getComment() !== '') {
+            throw QueryException::unsupported('an index comment', static::DRIVER);
+        }
+
+        return [];
     }
 
     /**

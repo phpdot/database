@@ -1,0 +1,102 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * What a migration needs beyond columns, built by the schema builder and read back from the
+ * database's own catalog: a compiled string proves nothing about what the database keeps.
+ *
+ * @author Omar Hamdan <omar@phpdot.com>
+ * @license MIT
+ */
+
+namespace PHPdot\Database\Tests\Integration\PostgreSql;
+
+use PHPdot\Database\Exception\UniqueViolationException;
+use PHPdot\Database\Schema\Blueprint;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\Test;
+
+#[Group('pgsql')]
+#[Group('integration')]
+final class SchemaFeaturesTest extends PostgreSqlTestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->db->unprepared('DROP SCHEMA IF EXISTS shelf CASCADE');
+        $this->db->schema()->createSchema('shelf');
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->db->isConnected()) {
+            $this->db->unprepared('DROP SCHEMA IF EXISTS shelf CASCADE');
+        }
+
+        parent::tearDown();
+    }
+
+    #[Test]
+    public function aUniqueIndexOnLiveRowsLetsADeletedRowKeepItsValue(): void
+    {
+        $this->db->schema()->create('shelf.books', static function (Blueprint $table): void {
+            $table->id();
+            $table->string('title');
+            $table->timestamp('deleted_at')->nullable();
+            $table->unique('title', 'books_title_live')->where('deleted_at IS NULL')->comment('one live book per title');
+        });
+
+        $this->db->table('shelf.books')->insert(['title' => 'first', 'deleted_at' => '2026-01-01 00:00:00']);
+        $this->db->table('shelf.books')->insert(['title' => 'first']);
+
+        try {
+            $this->db->table('shelf.books')->insert(['title' => 'first']);
+            self::fail('two live rows share a title');
+        } catch (UniqueViolationException $refused) {
+            self::assertSame('books_title_live', $refused->getConstraint());
+        }
+
+        self::assertStringEndsWith('WHERE (deleted_at IS NULL)', $this->indexDefinition('books_title_live'));
+        self::assertSame('one live book per title', $this->indexComment('books_title_live'));
+    }
+
+    #[Test]
+    public function anIndexAddedLaterIsPartialAndCommentedTooAndCanBeDropped(): void
+    {
+        $schema = $this->db->schema();
+        $schema->create('shelf.books', static function (Blueprint $table): void {
+            $table->id();
+            $table->string('title');
+            $table->timestamp('deleted_at')->nullable();
+        });
+
+        $schema->table('shelf.books', static function (Blueprint $table): void {
+            $table->index(['title', 'id'], 'books_by_title')->where('deleted_at IS NULL')->comment('the list page, newest title first');
+        });
+
+        self::assertStringEndsWith('(title, id) WHERE (deleted_at IS NULL)', $this->indexDefinition('books_by_title'));
+        self::assertSame('the list page, newest title first', $this->indexComment('books_by_title'));
+
+        $schema->table('shelf.books', static function (Blueprint $table): void {
+            $table->dropIndex('books_by_title');
+        });
+
+        self::assertSame('', $this->indexDefinition('books_by_title'));
+    }
+
+    private function indexDefinition(string $index): string
+    {
+        $row = $this->db->selectOne("SELECT indexdef FROM pg_indexes WHERE schemaname = 'shelf' AND indexname = ?", [$index]);
+
+        return is_string($row['indexdef'] ?? null) ? $row['indexdef'] : '';
+    }
+
+    private function indexComment(string $index): string|null
+    {
+        $row = $this->db->selectOne("SELECT obj_description(('shelf.' || ?)::regclass, 'pg_class') AS said", [$index]);
+
+        return is_string($row['said'] ?? null) ? $row['said'] : null;
+    }
+}
