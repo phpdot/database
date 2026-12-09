@@ -205,14 +205,22 @@ $schema->grant(['select', 'insert', 'update'], 'notes.notes', 'app');
 | Named CHECK | `$table->check($name, $sql)`, `dropCheck($name)` |
 | Partial index, index comment | `->where($sql)` and `->comment($text)` on `index()` / `unique()` |
 | Default expression | `->default(new Expression('uuidv7()'))` (every driver) |
-| Function | `createFunction($name, $body, returns: 'trigger', language: 'plpgsql', arguments: '')`, `dropFunction()`, `dropFunctionIfExists()` |
-| Trigger | `$table->trigger($name)->before('update')` / `->after('insert', 'delete')`, `->forEachStatement()`, `->when($sql)`, `->execute($function)`; `dropTrigger($name)` |
+| Function | `createFunction($name, $body, returns: 'trigger', language: 'plpgsql', arguments: '', securityDefiner: false, searchPath: '', volatility: '')`, `dropFunction()`, `dropFunctionIfExists()` |
+| Trigger | `$table->trigger($name)->before('update')` / `->after('insert', 'delete')`, `->forEachStatement()`, `->when($sql)`, `->referencing(newTable: 'arrived', oldTable: 'was')`, `->execute($function)`; `dropTrigger($name)` |
 | Row-level security | `enableRowSecurity()`, `disableRowSecurity()`, `forceRowSecurity()`, `policy($name)->for()->to()->using()->withCheck()`, `dropPolicy($name)` |
-| Grants | `grant($privileges, $table, $role)`, `revoke()`, `grantSchema($schema, $role)`, `revokeSchema()` |
-| Partitions | `$table->partitionByRange('created_at')` when creating, then `createPartition($name, $of, $from, $to)`; `drop($name)` removes one |
+| Grants on a table | `grant($privileges, $table, $role)`, `revoke()`; `columns: ['title', 'color']` reaches only those columns |
+| Grants on the rest | `grantSchema($schema, $role, 'usage')` (or `create`), `grantSequence('usage', $sequence, $role)`, `grantFunction($name, $arguments, $role)`, each with its `revoke…()` |
+| Default privileges | `grantByDefault('select', 'tables', $schema, $role, creator: null)`, `revokeByDefault()`: what is created later, never what exists |
+| Range partitions | `$table->partitionByRange('created_at')` when creating, then `createPartition($name, $of, $from, $to)`; `drop($name)` removes one |
+| Hash partitions | `$table->partitionByHash('workspace_id')` when creating, then `createHashPartitions($of, 256)` (`…_p000` to `…_p255`) or `createHashPartition($name, $of, $modulus, $remainder)` |
+| Change feed | `$table->replicaIdentity()` (`full`; also `default`, `nothing`): a streamed table gives the feed the whole old row |
 
-Each of these works in `create()` and in `table()` (except partitioning, which a table has from
-birth), and each has its drop for `down()`.
+A grant names one role or a list of them; `public` is every role. A new function can be executed by
+everybody until `revokeFunction($name, $arguments, 'public')`. A `securityDefiner` function runs with
+its owner's privileges: always give it its own `searchPath`.
+
+What sits on a blueprint works in `create()` and in `table()` (except partitioning, which a table
+has from birth), and each has its drop or its revoke for `down()`.
 
 ### What the database refuses
 
