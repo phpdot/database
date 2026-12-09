@@ -37,6 +37,7 @@ abstract class SchemaGrammar
         'check' => 'a named check',
         'dropCheck' => 'a named check',
         'trigger' => 'a trigger',
+        'partitionByRange' => 'a partitioned table',
         'dropTrigger' => 'a trigger',
     ];
 
@@ -193,6 +194,21 @@ abstract class SchemaGrammar
     public function compileDropFunction(string $name, string $arguments, bool $ifExists): string
     {
         throw SchemaException::unsupportedOperation('a function', static::DRIVER);
+    }
+
+    /**
+     * Compile the creation of one partition of a range-partitioned table.
+     *
+     * @param string $partition The partition's own table name
+     * @param string $of The partitioned table
+     * @param string|int $from The first value the partition holds
+     * @param string|int $to The first value it no longer holds
+     *
+     * @throws SchemaException When the driver has no such partitions.
+     */
+    public function compileCreatePartition(string $partition, string $of, string|int $from, string|int $to): string
+    {
+        throw SchemaException::unsupportedOperation('a partitioned table', static::DRIVER);
     }
 
     /**

@@ -793,6 +793,20 @@ final class Blueprint
     }
 
     /**
+     * Make the table a partitioned one, split by ranges of the given column(s). The table itself
+     * then holds no rows: each range is its own partition (SchemaBuilder::createPartition), and
+     * the primary key must include the column(s). Only when a table is created.
+     *
+     * @param string|list<string> $columns The column(s) the ranges are over
+     *
+     * @return void
+     */
+    public function partitionByRange(string|array $columns): void
+    {
+        $this->commands[] = ['type' => 'partitionByRange', 'data' => ['columns' => is_string($columns) ? [$columns] : $columns]];
+    }
+
+    /**
      * Drop one or more columns from the table.
      *
      * @param string|list<string> $columns The column(s) to drop

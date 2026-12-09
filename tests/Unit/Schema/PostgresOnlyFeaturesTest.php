@@ -70,6 +70,9 @@ final class PostgresOnlyFeaturesTest extends TestCase
         yield 'dropping a trigger' => [static function (Blueprint $table): void {
             $table->dropTrigger('books_touch');
         }, 'a trigger'];
+        yield 'a partitioned table' => [static function (Blueprint $table): void {
+            $table->partitionByRange('created_at');
+        }, 'a partitioned table'];
     }
 
     private static function compile(SchemaGrammar $grammar, Blueprint $blueprint, string $path): void

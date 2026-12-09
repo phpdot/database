@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace PHPdot\Database\Tests\Integration\PostgreSql;
 
 use PHPdot\Database\Exception\CheckViolationException;
+use PHPdot\Database\Exception\QueryException;
 use PHPdot\Database\Exception\SchemaException;
 use PHPdot\Database\Exception\UniqueViolationException;
 use PHPdot\Database\Query\Expression;
@@ -257,6 +258,53 @@ final class SchemaFeaturesTest extends PostgreSqlTestCase
                 self::assertStringContainsString($says, $refused->getMessage());
             }
         }
+    }
+
+    #[Test]
+    public function aTablePartitionedByMonthKeepsEachRowInItsMonthAndDropsAMonthWhole(): void
+    {
+        $schema = $this->db->schema();
+        $schema->create('shelf.audit', static function (Blueprint $table): void {
+            $table->uuid('id')->default(new Expression('uuidv7()'));
+            $table->timestamp('created_at', 6);
+            $table->string('action');
+            $table->primary(['id', 'created_at']);
+            $table->partitionByRange('created_at');
+        });
+        $schema->createPartition('shelf.audit_2026_11', 'shelf.audit', '2026-11-01', '2026-12-01');
+        $schema->createPartition('shelf.audit_2026_12', 'shelf.audit', '2026-12-01', '2027-01-01');
+
+        $this->db->table('shelf.audit')->insert(['created_at' => '2026-11-30 23:59:59', 'action' => 'november']);
+        $this->db->table('shelf.audit')->insert(['created_at' => '2026-12-01 00:00:00', 'action' => 'december']);
+
+        self::assertSame(['november'], $this->db->table('shelf.audit_2026_11')->pluck('action'));
+        self::assertSame(['december'], $this->db->table('shelf.audit_2026_12')->pluck('action'));
+        self::assertSame(
+            ['audit_2026_11', 'audit_2026_12'],
+            array_column($this->db->select("SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid WHERE i.inhparent = 'shelf.audit'::regclass ORDER BY c.relname")->all(), 'relname'),
+        );
+
+        try {
+            $this->db->table('shelf.audit')->insert(['created_at' => '2027-02-01 00:00:00', 'action' => 'no month for it']);
+            self::fail('a row with no partition was taken');
+        } catch (QueryException $refused) {
+            self::assertStringContainsString('no partition', $refused->getMessage());
+        }
+
+        $schema->drop('shelf.audit_2026_11');
+
+        self::assertSame(['december'], $this->db->table('shelf.audit')->pluck('action'));
+    }
+
+    #[Test]
+    public function anExistingTableCannotBePartitionedAfterwards(): void
+    {
+        $this->expectException(SchemaException::class);
+        $this->expectExceptionMessage('a table is partitioned when it is created');
+
+        $this->db->schema()->table('shelf.books', static function (Blueprint $table): void {
+            $table->partitionByRange('created_at');
+        });
     }
 
     /**

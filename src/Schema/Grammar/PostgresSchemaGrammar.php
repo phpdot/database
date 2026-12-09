@@ -94,6 +94,31 @@ final class PostgresSchemaGrammar extends SchemaGrammar
     }
 
     /**
+     * @inheritDoc
+     */
+    public function compileCreatePartition(string $partition, string $of, string|int $from, string|int $to): string
+    {
+        return 'CREATE TABLE ' . $this->wrapTable($partition) . ' PARTITION OF ' . $this->wrapTable($of)
+            . ' FOR VALUES FROM (' . $this->getDefaultValue($from) . ') TO (' . $this->getDefaultValue($to) . ')';
+    }
+
+    /**
+     * The columns a blueprint asked to partition by, or none.
+     *
+     * @return list<string>
+     */
+    private function partitionColumns(Blueprint $blueprint): array
+    {
+        foreach ($blueprint->getCommands() as $command) {
+            if ($command['type'] === 'partitionByRange') {
+                return array_values(array_filter(is_array($command['data']['columns'] ?? null) ? $command['data']['columns'] : [], is_string(...)));
+            }
+        }
+
+        return [];
+    }
+
+    /**
      * @throws SchemaException When the trigger was left without its timing, its events or its function.
      */
     private function compileTrigger(mixed $trigger, string $wrappedTable): string
@@ -168,6 +193,12 @@ final class PostgresSchemaGrammar extends SchemaGrammar
         $sql = $prefix . ' ' . $this->wrapTable($blueprint->getTable()) . " (\n    "
             . implode(",\n    ", $columns)
             . "\n)";
+
+        $ranges = $this->partitionColumns($blueprint);
+
+        if ($ranges !== []) {
+            $sql .= ' PARTITION BY RANGE (' . implode(', ', array_map(fn(string $c): string => $this->wrapColumn($c), $ranges)) . ')';
+        }
 
         return $sql;
     }
@@ -258,6 +289,10 @@ final class PostgresSchemaGrammar extends SchemaGrammar
      */
     public function compileAlter(Blueprint $blueprint): array
     {
+        if ($this->partitionColumns($blueprint) !== []) {
+            throw SchemaException::incomplete('Partitioning ' . $blueprint->getTable(), 'a table is partitioned when it is created, not afterwards');
+        }
+
         $statements = [];
         $table = $this->wrapTable($blueprint->getTable());
 

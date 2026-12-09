@@ -130,6 +130,22 @@ final class SchemaBuilder
     }
 
     /**
+     * Create one partition of a range-partitioned table: the rows whose partition column is at
+     * least $from and below $to. A partition is a table of its own; drop() removes it and its rows.
+     *
+     * @param string $partition The partition's own table name ("control.audit_2026_12")
+     * @param string $of The partitioned table
+     * @param string|int $from The first value the partition holds
+     * @param string|int $to The first value it no longer holds
+     *
+     * @throws SchemaException When the driver has no such partitions.
+     */
+    public function createPartition(string $partition, string $of, string|int $from, string|int $to): void
+    {
+        $this->connection->statement($this->grammar->compileCreatePartition($partition, $of, $from, $to));
+    }
+
+    /**
      * Create a new table with the given blueprint callback.
      *
      * @param string $table The table name
