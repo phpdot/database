@@ -27,6 +27,10 @@ final class TriggerDefinition
 
     private string $function = '';
 
+    private string $newTable = '';
+
+    private string $oldTable = '';
+
     public function __construct(private readonly string $name) {}
 
     /**
@@ -86,6 +90,24 @@ final class TriggerDefinition
     }
 
     /**
+     * Give the function the rows the whole statement touched, as tables it can read by these
+     * names: the new rows (insert, update) and the old ones (update, delete). For an after
+     * trigger, for each statement or each row.
+     *
+     * @param string $newTable The name the new rows are read by; none when empty
+     * @param string $oldTable The name the old rows are read by; none when empty
+     *
+     * @return $this
+     */
+    public function referencing(string $newTable = '', string $oldTable = ''): self
+    {
+        $this->newTable = $newTable;
+        $this->oldTable = $oldTable;
+
+        return $this;
+    }
+
+    /**
      * The function the trigger runs, by name ("control.touch").
      *
      * @param string $function The function name, qualified or not
@@ -130,5 +152,15 @@ final class TriggerDefinition
     public function getFunction(): string
     {
         return $this->function;
+    }
+
+    public function getNewTable(): string
+    {
+        return $this->newTable;
+    }
+
+    public function getOldTable(): string
+    {
+        return $this->oldTable;
     }
 }

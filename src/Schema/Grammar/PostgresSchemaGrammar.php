@@ -84,7 +84,7 @@ final class PostgresSchemaGrammar extends SchemaGrammar
     /**
      * @inheritDoc
      */
-    public function compileCreateFunction(string $name, string $body, string $returns, string $language, string $arguments): string
+    public function compileCreateFunction(string $name, string $body, string $returns, string $language, string $arguments, bool $securityDefiner = false, string $searchPath = '', string $volatility = ''): string
     {
         $tag = '$fn$';
 
@@ -92,8 +92,20 @@ final class PostgresSchemaGrammar extends SchemaGrammar
             throw SchemaException::incomplete('Function ' . $name, 'its body may not contain ' . $tag);
         }
 
+        if ($volatility !== '' && !in_array(strtoupper($volatility), ['VOLATILE', 'STABLE', 'IMMUTABLE'], true)) {
+            throw SchemaException::incomplete('Function ' . $name, 'it is volatile, stable or immutable');
+        }
+
+        if ($searchPath !== '' && preg_match('/^[A-Za-z0-9_$", ]+$/', $searchPath) !== 1) {
+            throw SchemaException::incomplete('Function ' . $name, 'its search_path is a list of schema names');
+        }
+
         return 'CREATE OR REPLACE FUNCTION ' . $this->wrapQualified($name) . '(' . $arguments . ') RETURNS ' . $returns
-            . ' LANGUAGE ' . $language . ' AS ' . $tag . "\n" . $body . "\n" . $tag;
+            . ' LANGUAGE ' . $language
+            . ($volatility === '' ? '' : ' ' . strtoupper($volatility))
+            . ($securityDefiner ? ' SECURITY DEFINER' : '')
+            . ($searchPath === '' ? '' : ' SET search_path = ' . $searchPath)
+            . ' AS ' . $tag . "\n" . $body . "\n" . $tag;
     }
 
     /**
@@ -114,15 +126,30 @@ final class PostgresSchemaGrammar extends SchemaGrammar
     }
 
     /**
-     * The columns a blueprint asked to partition by, or none.
+     * @inheritDoc
+     */
+    public function compileCreateHashPartition(string $partition, string $of, int $modulus, int $remainder): string
+    {
+        if ($modulus < 1 || $remainder < 0 || $remainder >= $modulus) {
+            throw SchemaException::incomplete('Partition ' . $partition, 'its remainder is from 0 to one below the number of partitions');
+        }
+
+        return 'CREATE TABLE ' . $this->wrapTable($partition) . ' PARTITION OF ' . $this->wrapTable($of)
+            . ' FOR VALUES WITH (MODULUS ' . $modulus . ', REMAINDER ' . $remainder . ')';
+    }
+
+    /**
+     * How a blueprint asked to be partitioned (RANGE or HASH) and by which columns, or nothing.
      *
-     * @return list<string>
+     * @return array{}|array{string, list<string>}
      */
     private function partitionColumns(Blueprint $blueprint): array
     {
         foreach ($blueprint->getCommands() as $command) {
-            if ($command['type'] === 'partitionByRange') {
-                return array_values(array_filter(is_array($command['data']['columns'] ?? null) ? $command['data']['columns'] : [], is_string(...)));
+            if ($command['type'] === 'partitionByRange' || $command['type'] === 'partitionByHash') {
+                $columns = array_values(array_filter(is_array($command['data']['columns'] ?? null) ? $command['data']['columns'] : [], is_string(...)));
+
+                return $columns === [] ? [] : [$command['type'] === 'partitionByHash' ? 'HASH' : 'RANGE', $columns];
             }
         }
 
@@ -211,6 +238,18 @@ final class PostgresSchemaGrammar extends SchemaGrammar
     }
 
     /**
+     * @throws SchemaException When the identity is not one the database knows.
+     */
+    private function compileReplicaIdentity(string $identity, string $wrappedTable): string
+    {
+        if (!in_array(strtoupper($identity), ['FULL', 'DEFAULT', 'NOTHING'], true)) {
+            throw SchemaException::incomplete('A replica identity', 'it is full, default or nothing');
+        }
+
+        return 'ALTER TABLE ' . $wrappedTable . ' REPLICA IDENTITY ' . strtoupper($identity);
+    }
+
+    /**
      * @throws SchemaException When the policy names an unknown statement kind or says nothing about rows.
      */
     private function compilePolicy(mixed $policy, string $wrappedTable): string
@@ -253,7 +292,11 @@ final class PostgresSchemaGrammar extends SchemaGrammar
         }
 
         return 'CREATE TRIGGER ' . $this->wrapColumn($trigger->getName()) . ' ' . $trigger->getTiming() . ' ' . implode(' OR ', $events)
-            . ' ON ' . $wrappedTable . ' FOR EACH ' . ($trigger->isForEachRow() ? 'ROW' : 'STATEMENT')
+            . ' ON ' . $wrappedTable
+            . ($trigger->getNewTable() === '' && $trigger->getOldTable() === '' ? '' : ' REFERENCING'
+                . ($trigger->getOldTable() === '' ? '' : ' OLD TABLE AS ' . $this->wrapColumn($trigger->getOldTable()))
+                . ($trigger->getNewTable() === '' ? '' : ' NEW TABLE AS ' . $this->wrapColumn($trigger->getNewTable())))
+            . ' FOR EACH ' . ($trigger->isForEachRow() ? 'ROW' : 'STATEMENT')
             . ($trigger->getCondition() === '' ? '' : ' WHEN (' . $trigger->getCondition() . ')')
             . ' EXECUTE FUNCTION ' . $this->wrapQualified($trigger->getFunction()) . '()';
     }
@@ -309,10 +352,10 @@ final class PostgresSchemaGrammar extends SchemaGrammar
             . implode(",\n    ", $columns)
             . "\n)";
 
-        $ranges = $this->partitionColumns($blueprint);
+        $partitioned = $this->partitionColumns($blueprint);
 
-        if ($ranges !== []) {
-            $sql .= ' PARTITION BY RANGE (' . implode(', ', array_map(fn(string $c): string => $this->wrapColumn($c), $ranges)) . ')';
+        if ($partitioned !== []) {
+            $sql .= ' PARTITION BY ' . $partitioned[0] . ' (' . implode(', ', array_map(fn(string $c): string => $this->wrapColumn($c), $partitioned[1])) . ')';
         }
 
         return $sql;
@@ -675,6 +718,7 @@ final class PostgresSchemaGrammar extends SchemaGrammar
             'check' => ['ALTER TABLE ' . $wrappedTable . ' ADD CONSTRAINT ' . $this->wrapColumn(self::text($command['data'], 'name')) . ' CHECK (' . self::text($command['data'], 'expression') . ')'],
             'trigger' => [$this->compileTrigger($command['data']['trigger'] ?? null, $wrappedTable)],
             'dropTrigger' => ['DROP TRIGGER ' . $this->wrapColumn(self::text($command['data'], 'name')) . ' ON ' . $wrappedTable],
+            'replicaIdentity' => [$this->compileReplicaIdentity(self::text($command['data'], 'identity'), $wrappedTable)],
             'rowSecurity' => ['ALTER TABLE ' . $wrappedTable . ' ' . self::text($command['data'], 'action') . ' ROW LEVEL SECURITY'],
             'policy' => [$this->compilePolicy($command['data']['policy'] ?? null, $wrappedTable)],
             'dropPolicy' => ['DROP POLICY ' . $this->wrapColumn(self::text($command['data'], 'name')) . ' ON ' . $wrappedTable],

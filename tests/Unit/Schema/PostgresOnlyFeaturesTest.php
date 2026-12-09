@@ -82,6 +82,12 @@ final class PostgresOnlyFeaturesTest extends TestCase
         yield 'dropping a policy' => [static function (Blueprint $table): void {
             $table->dropPolicy('books_own');
         }, 'row-level security'];
+        yield 'a table spread by hash' => [static function (Blueprint $table): void {
+            $table->partitionByHash('workspace_id');
+        }, 'a partitioned table'];
+        yield 'a replica identity' => [static function (Blueprint $table): void {
+            $table->replicaIdentity();
+        }, 'a replica identity'];
     }
 
     private static function compile(SchemaGrammar $grammar, Blueprint $blueprint, string $path): void

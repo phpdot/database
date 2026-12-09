@@ -867,6 +867,34 @@ final class Blueprint
     }
 
     /**
+     * Make the table a partitioned one, its rows spread over a fixed number of partitions by
+     * the hash of the given column(s) (SchemaBuilder::createHashPartitions). The primary key
+     * must include the column(s). Only when a table is created.
+     *
+     * @param string|list<string> $columns The column(s) hashed
+     *
+     * @return void
+     */
+    public function partitionByHash(string|array $columns): void
+    {
+        $this->commands[] = ['type' => 'partitionByHash', 'data' => ['columns' => is_string($columns) ? [$columns] : $columns]];
+    }
+
+    /**
+     * Say how much of the old row the change feed is given on an update or a delete: `full`
+     * (every column: a streamed table needs it to tell who a deleted row belonged to),
+     * `default` (the primary key) or `nothing`.
+     *
+     * @param string $identity full, default or nothing
+     *
+     * @return void
+     */
+    public function replicaIdentity(string $identity = 'full'): void
+    {
+        $this->commands[] = ['type' => 'replicaIdentity', 'data' => ['identity' => $identity]];
+    }
+
+    /**
      * Drop one or more columns from the table.
      *
      * @param string|list<string> $columns The column(s) to drop

@@ -95,12 +95,24 @@ final class SchemaBuilder
      * @param string $returns The return type
      * @param string $language The language the body is written in
      * @param string $arguments The argument list, written as it is
+     * @param bool $securityDefiner Run with the owner's privileges instead of the caller's; always
+     *                              give such a function its own $searchPath
+     * @param string $searchPath The search_path it runs with ("pg_catalog, notes"); the caller's when empty
+     * @param string $volatility volatile, stable or immutable; the database's default when empty
      *
      * @throws SchemaException When the driver has no such functions.
      */
-    public function createFunction(string $name, string $body, string $returns = 'trigger', string $language = 'plpgsql', string $arguments = ''): void
-    {
-        $this->connection->unprepared($this->grammar->compileCreateFunction($name, $body, $returns, $language, $arguments));
+    public function createFunction(
+        string $name,
+        string $body,
+        string $returns = 'trigger',
+        string $language = 'plpgsql',
+        string $arguments = '',
+        bool $securityDefiner = false,
+        string $searchPath = '',
+        string $volatility = '',
+    ): void {
+        $this->connection->unprepared($this->grammar->compileCreateFunction($name, $body, $returns, $language, $arguments, $securityDefiner, $searchPath, $volatility));
     }
 
     /**
@@ -143,6 +155,44 @@ final class SchemaBuilder
     public function createPartition(string $partition, string $of, string|int $from, string|int $to): void
     {
         $this->connection->statement($this->grammar->compileCreatePartition($partition, $of, $from, $to));
+    }
+
+    /**
+     * Create one partition of a hash-partitioned table.
+     *
+     * @param string $partition The partition's own table name
+     * @param string $of The partitioned table
+     * @param int $modulus How many partitions the table has
+     * @param int $remainder Which of them this is, from 0
+     *
+     * @throws SchemaException When the driver has no such partitions.
+     */
+    public function createHashPartition(string $partition, string $of, int $modulus, int $remainder): void
+    {
+        $this->connection->statement($this->grammar->compileCreateHashPartition($partition, $of, $modulus, $remainder));
+    }
+
+    /**
+     * Create every partition of a hash-partitioned table, named after it: `notes.notes_p000`,
+     * `notes.notes_p001`, and so on. A table takes no row until all of them exist.
+     *
+     * @param string $of The partitioned table
+     * @param int $count How many partitions the table has
+     *
+     * @throws SchemaException When the driver has no such partitions.
+     *
+     * @return list<string> The partitions' names
+     */
+    public function createHashPartitions(string $of, int $count): array
+    {
+        $names = [];
+
+        for ($at = 0; $at < $count; $at++) {
+            $names[] = sprintf('%s_p%03d', $of, $at);
+            $this->createHashPartition($names[$at], $of, $count, $at);
+        }
+
+        return $names;
     }
 
     /**

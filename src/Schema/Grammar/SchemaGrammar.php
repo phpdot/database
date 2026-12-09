@@ -38,6 +38,8 @@ abstract class SchemaGrammar
         'dropCheck' => 'a named check',
         'trigger' => 'a trigger',
         'partitionByRange' => 'a partitioned table',
+        'partitionByHash' => 'a partitioned table',
+        'replicaIdentity' => 'a replica identity',
         'rowSecurity' => 'row-level security',
         'policy' => 'row-level security',
         'dropPolicy' => 'row-level security',
@@ -177,10 +179,13 @@ abstract class SchemaGrammar
      * @param string $returns The return type
      * @param string $language The language the body is written in
      * @param string $arguments The argument list, written as it is
+     * @param bool $securityDefiner Whether it runs with its owner's privileges instead of the caller's
+     * @param string $searchPath The search_path it runs with, written as it is; the caller's when empty
+     * @param string $volatility volatile, stable or immutable; the database's default when empty
      *
      * @throws SchemaException When the driver has no such functions.
      */
-    public function compileCreateFunction(string $name, string $body, string $returns, string $language, string $arguments): string
+    public function compileCreateFunction(string $name, string $body, string $returns, string $language, string $arguments, bool $securityDefiner = false, string $searchPath = '', string $volatility = ''): string
     {
         throw SchemaException::unsupportedOperation('a function', static::DRIVER);
     }
@@ -210,6 +215,21 @@ abstract class SchemaGrammar
      * @throws SchemaException When the driver has no such partitions.
      */
     public function compileCreatePartition(string $partition, string $of, string|int $from, string|int $to): string
+    {
+        throw SchemaException::unsupportedOperation('a partitioned table', static::DRIVER);
+    }
+
+    /**
+     * Compile the creation of one partition of a hash-partitioned table.
+     *
+     * @param string $partition The partition's own table name
+     * @param string $of The partitioned table
+     * @param int $modulus How many partitions the table has
+     * @param int $remainder Which of them this is, from 0
+     *
+     * @throws SchemaException When the driver has no such partitions.
+     */
+    public function compileCreateHashPartition(string $partition, string $of, int $modulus, int $remainder): string
     {
         throw SchemaException::unsupportedOperation('a partitioned table', static::DRIVER);
     }
