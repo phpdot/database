@@ -18,6 +18,7 @@ use PHPdot\Database\Exception\SchemaException;
 use PHPdot\Database\Schema\Blueprint;
 use PHPdot\Database\Schema\ColumnDefinition;
 use PHPdot\Database\Schema\IndexDefinition;
+use PHPdot\Database\Schema\PolicyDefinition;
 use PHPdot\Database\Schema\TriggerDefinition;
 
 final class PostgresSchemaGrammar extends SchemaGrammar
@@ -116,6 +117,52 @@ final class PostgresSchemaGrammar extends SchemaGrammar
         }
 
         return [];
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function compileGrant(array $privileges, string $table, string $role, bool $revoke): string
+    {
+        $privileges = array_map(strtoupper(...), $privileges);
+
+        if ($privileges === [] || array_diff($privileges, ['ALL', 'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) !== []) {
+            throw SchemaException::incomplete('A grant on ' . $table, 'its privileges are select, insert, update, delete, truncate, references, trigger or all');
+        }
+
+        return ($revoke ? 'REVOKE ' : 'GRANT ') . implode(', ', $privileges) . ' ON TABLE ' . $this->wrapTable($table)
+            . ($revoke ? ' FROM ' : ' TO ') . $this->wrapColumn($role);
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function compileGrantSchema(string $schema, string $role, bool $revoke): string
+    {
+        return ($revoke ? 'REVOKE' : 'GRANT') . ' USAGE ON SCHEMA ' . $this->wrapColumn($schema) . ($revoke ? ' FROM ' : ' TO ') . $this->wrapColumn($role);
+    }
+
+    /**
+     * @throws SchemaException When the policy names an unknown statement kind or says nothing about rows.
+     */
+    private function compilePolicy(mixed $policy, string $wrappedTable): string
+    {
+        if (!$policy instanceof PolicyDefinition) {
+            throw SchemaException::incomplete('A policy', 'it has no definition');
+        }
+
+        if (!in_array($policy->getVerb(), ['ALL', 'SELECT', 'INSERT', 'UPDATE', 'DELETE'], true)) {
+            throw SchemaException::incomplete('Policy ' . $policy->getName(), 'it is for select, insert, update, delete or all');
+        }
+
+        if ($policy->getUsing() === '' && $policy->getCheck() === '') {
+            throw SchemaException::incomplete('Policy ' . $policy->getName(), 'say using() or withCheck()');
+        }
+
+        return 'CREATE POLICY ' . $this->wrapColumn($policy->getName()) . ' ON ' . $wrappedTable . ' FOR ' . $policy->getVerb()
+            . ($policy->getRoles() === [] ? '' : ' TO ' . implode(', ', array_map(fn(string $role): string => $this->wrapColumn($role), $policy->getRoles())))
+            . ($policy->getUsing() === '' ? '' : ' USING (' . $policy->getUsing() . ')')
+            . ($policy->getCheck() === '' ? '' : ' WITH CHECK (' . $policy->getCheck() . ')');
     }
 
     /**
@@ -560,6 +607,9 @@ final class PostgresSchemaGrammar extends SchemaGrammar
             'check' => ['ALTER TABLE ' . $wrappedTable . ' ADD CONSTRAINT ' . $this->wrapColumn(self::text($command['data'], 'name')) . ' CHECK (' . self::text($command['data'], 'expression') . ')'],
             'trigger' => [$this->compileTrigger($command['data']['trigger'] ?? null, $wrappedTable)],
             'dropTrigger' => ['DROP TRIGGER ' . $this->wrapColumn(self::text($command['data'], 'name')) . ' ON ' . $wrappedTable],
+            'rowSecurity' => ['ALTER TABLE ' . $wrappedTable . ' ' . self::text($command['data'], 'action') . ' ROW LEVEL SECURITY'],
+            'policy' => [$this->compilePolicy($command['data']['policy'] ?? null, $wrappedTable)],
+            'dropPolicy' => ['DROP POLICY ' . $this->wrapColumn(self::text($command['data'], 'name')) . ' ON ' . $wrappedTable],
             'dropCheck' => ['ALTER TABLE ' . $wrappedTable . ' DROP CONSTRAINT ' . $this->wrapColumn(self::text($command['data'], 'name'))],
             default => [],
         };

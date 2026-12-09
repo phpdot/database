@@ -38,6 +38,9 @@ abstract class SchemaGrammar
         'dropCheck' => 'a named check',
         'trigger' => 'a trigger',
         'partitionByRange' => 'a partitioned table',
+        'rowSecurity' => 'row-level security',
+        'policy' => 'row-level security',
+        'dropPolicy' => 'row-level security',
         'dropTrigger' => 'a trigger',
     ];
 
@@ -209,6 +212,35 @@ abstract class SchemaGrammar
     public function compileCreatePartition(string $partition, string $of, string|int $from, string|int $to): string
     {
         throw SchemaException::unsupportedOperation('a partitioned table', static::DRIVER);
+    }
+
+    /**
+     * Compile GRANT or REVOKE of table privileges for a role.
+     *
+     * @param list<string> $privileges select, insert, update, delete, truncate, references, trigger, or all
+     * @param string $table The table
+     * @param string $role The role
+     * @param bool $revoke Whether the privileges are taken away instead of given
+     *
+     * @throws SchemaException When the driver is not taught grants, or a privilege is unknown.
+     */
+    public function compileGrant(array $privileges, string $table, string $role, bool $revoke): string
+    {
+        throw SchemaException::unsupportedOperation('a grant', static::DRIVER);
+    }
+
+    /**
+     * Compile GRANT or REVOKE of the use of a schema for a role.
+     *
+     * @param string $schema The schema
+     * @param string $role The role
+     * @param bool $revoke Whether the use is taken away instead of given
+     *
+     * @throws SchemaException When the driver is not taught grants.
+     */
+    public function compileGrantSchema(string $schema, string $role, bool $revoke): string
+    {
+        throw SchemaException::unsupportedOperation('a grant', static::DRIVER);
     }
 
     /**

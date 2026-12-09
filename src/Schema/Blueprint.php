@@ -807,6 +807,66 @@ final class Blueprint
     }
 
     /**
+     * Turn row-level security on: from now on a role sees and writes only the rows a policy
+     * lets it. The table's owner is still exempt unless forceRowSecurity() says otherwise.
+     *
+     * @return void
+     */
+    public function enableRowSecurity(): void
+    {
+        $this->commands[] = ['type' => 'rowSecurity', 'data' => ['action' => 'ENABLE']];
+    }
+
+    /**
+     * Turn row-level security off.
+     *
+     * @return void
+     */
+    public function disableRowSecurity(): void
+    {
+        $this->commands[] = ['type' => 'rowSecurity', 'data' => ['action' => 'DISABLE']];
+    }
+
+    /**
+     * Hold the table's owner to the policies too.
+     *
+     * @param bool $force False to exempt the owner again
+     *
+     * @return void
+     */
+    public function forceRowSecurity(bool $force = true): void
+    {
+        $this->commands[] = ['type' => 'rowSecurity', 'data' => ['action' => $force ? 'FORCE' : 'NO FORCE']];
+    }
+
+    /**
+     * Add a row-security policy to the table.
+     *
+     * @param string $name The policy name
+     *
+     * @return PolicyDefinition
+     */
+    public function policy(string $name): PolicyDefinition
+    {
+        $policy = new PolicyDefinition($name);
+        $this->commands[] = ['type' => 'policy', 'data' => ['policy' => $policy]];
+
+        return $policy;
+    }
+
+    /**
+     * Drop a row-security policy from the table.
+     *
+     * @param string $name The policy name
+     *
+     * @return void
+     */
+    public function dropPolicy(string $name): void
+    {
+        $this->commands[] = ['type' => 'dropPolicy', 'data' => ['name' => $name]];
+    }
+
+    /**
      * Drop one or more columns from the table.
      *
      * @param string|list<string> $columns The column(s) to drop

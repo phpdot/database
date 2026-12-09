@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace PHPdot\Database\Tests\Integration\PostgreSql;
 
 use PHPdot\Database\Exception\CheckViolationException;
+use PHPdot\Database\Exception\InsufficientPrivilegeException;
 use PHPdot\Database\Exception\QueryException;
 use PHPdot\Database\Exception\SchemaException;
 use PHPdot\Database\Exception\UniqueViolationException;
@@ -31,6 +32,8 @@ final class SchemaFeaturesTest extends PostgreSqlTestCase
         parent::setUp();
 
         $this->db->unprepared('DROP SCHEMA IF EXISTS shelf CASCADE');
+        $this->db->unprepared('DROP ROLE IF EXISTS shelf_reader');
+        $this->db->unprepared('CREATE ROLE shelf_reader');
         $this->db->schema()->createSchema('shelf');
     }
 
@@ -38,6 +41,7 @@ final class SchemaFeaturesTest extends PostgreSqlTestCase
     {
         if ($this->db->isConnected()) {
             $this->db->unprepared('DROP SCHEMA IF EXISTS shelf CASCADE');
+            $this->db->unprepared('DROP ROLE IF EXISTS shelf_reader');
         }
 
         parent::tearDown();
@@ -305,6 +309,133 @@ final class SchemaFeaturesTest extends PostgreSqlTestCase
         $this->db->schema()->table('shelf.books', static function (Blueprint $table): void {
             $table->partitionByRange('created_at');
         });
+    }
+
+    #[Test]
+    public function aRoleSeesAndWritesOnlyTheRowsItsPoliciesAllow(): void
+    {
+        $schema = $this->db->schema();
+        $schema->create('shelf.books', static function (Blueprint $table): void {
+            $table->id();
+            $table->string('owner');
+            $table->string('title');
+            $table->enableRowSecurity();
+            $table->policy('books_read_own')->for('select')->to('shelf_reader')->using('owner = current_user');
+            $table->policy('books_add_own')->for('insert')->to('shelf_reader')->withCheck('owner = current_user');
+        });
+        $schema->grantSchema('shelf', 'shelf_reader');
+        $schema->grant(['select', 'insert'], 'shelf.books', 'shelf_reader');
+        $this->db->unprepared('GRANT USAGE ON SEQUENCE shelf.books_id_seq TO shelf_reader');
+        $this->db->table('shelf.books')->insert(['owner' => 'someone_else', 'title' => 'theirs']);
+        $this->db->table('shelf.books')->insert(['owner' => 'shelf_reader', 'title' => 'mine']);
+
+        $this->as('shelf_reader', function (): void {
+            self::assertSame(['mine'], $this->db->table('shelf.books')->pluck('title'));
+
+            $this->db->table('shelf.books')->insert(['owner' => 'shelf_reader', 'title' => 'mine too']);
+
+            try {
+                $this->db->table('shelf.books')->insert(['owner' => 'someone_else', 'title' => 'forged']);
+                self::fail('a row for someone else was written');
+            } catch (InsufficientPrivilegeException $refused) {
+                self::assertSame('books', $refused->getTable());
+            }
+
+            try {
+                $this->db->table('shelf.books')->where('title', 'mine')->delete();
+                self::fail('a delete nobody granted went through');
+            } catch (InsufficientPrivilegeException $refused) {
+                self::assertSame('42501', $refused->getSqlState());
+            }
+        });
+
+        self::assertSame(
+            [['books_add_own', 'INSERT', '{shelf_reader}'], ['books_read_own', 'SELECT', '{shelf_reader}']],
+            array_map(static fn(array $row): array => [$row['policyname'], $row['cmd'], $row['roles']], $this->db->select("SELECT policyname, cmd, roles::text AS roles FROM pg_policies WHERE schemaname = 'shelf' ORDER BY policyname")->all()),
+        );
+        self::assertSame([true, false], array_values($this->db->selectOne("SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'shelf.books'::regclass") ?? []));
+
+        $schema->table('shelf.books', static function (Blueprint $table): void {
+            $table->dropPolicy('books_read_own');
+            $table->forceRowSecurity();
+        });
+
+        $this->as('shelf_reader', function (): void {
+            self::assertSame([], $this->db->table('shelf.books')->pluck('title'), 'no policy lets a row be seen');
+        });
+        self::assertSame([true, true], array_values($this->db->selectOne("SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'shelf.books'::regclass") ?? []));
+
+        $schema->table('shelf.books', static function (Blueprint $table): void {
+            $table->forceRowSecurity(false);
+            $table->disableRowSecurity();
+        });
+
+        $this->as('shelf_reader', function (): void {
+            self::assertCount(3, $this->db->table('shelf.books')->pluck('title'));
+        });
+    }
+
+    #[Test]
+    public function aGrantIsGivenTakenBackAndCountsOnlyWithTheSchema(): void
+    {
+        $schema = $this->db->schema();
+        $schema->create('shelf.books', static function (Blueprint $table): void {
+            $table->id();
+            $table->string('title');
+        });
+        $this->db->table('shelf.books')->insert(['title' => 'first']);
+        $schema->grant('select', 'shelf.books', 'shelf_reader');
+
+        $this->as('shelf_reader', function (): void {
+            try {
+                $this->db->table('shelf.books')->pluck('title');
+                self::fail('the table was read without the use of its schema');
+            } catch (InsufficientPrivilegeException $refused) {
+                self::assertSame('42501', $refused->getSqlState());
+            }
+        });
+
+        $schema->grantSchema('shelf', 'shelf_reader');
+
+        $this->as('shelf_reader', function (): void {
+            self::assertSame(['first'], $this->db->table('shelf.books')->pluck('title'));
+        });
+        self::assertSame(['SELECT'], $this->privileges());
+
+        $schema->grant(['update', 'delete'], 'shelf.books', 'shelf_reader');
+        $schema->revoke('select', 'shelf.books', 'shelf_reader');
+        self::assertSame(['DELETE', 'UPDATE'], $this->privileges());
+
+        $schema->revoke('all', 'shelf.books', 'shelf_reader');
+        $schema->revokeSchema('shelf', 'shelf_reader');
+        self::assertSame([], $this->privileges());
+
+        $this->expectException(SchemaException::class);
+        $this->expectExceptionMessage('its privileges are');
+
+        $schema->grant('everything', 'shelf.books', 'shelf_reader');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function privileges(): array
+    {
+        return array_values(array_filter(
+            array_column($this->db->select("SELECT privilege_type FROM information_schema.role_table_grants WHERE table_schema = 'shelf' AND grantee = 'shelf_reader' ORDER BY privilege_type")->all(), 'privilege_type'),
+            is_string(...),
+        ));
+    }
+
+    private function as(string $role, callable $work): void
+    {
+        $this->db->unprepared('SET ROLE ' . $role);
+
+        try {
+            $work();
+        } finally {
+            $this->db->unprepared('RESET ROLE');
+        }
     }
 
     /**

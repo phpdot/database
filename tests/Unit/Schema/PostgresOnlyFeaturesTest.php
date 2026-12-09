@@ -73,6 +73,15 @@ final class PostgresOnlyFeaturesTest extends TestCase
         yield 'a partitioned table' => [static function (Blueprint $table): void {
             $table->partitionByRange('created_at');
         }, 'a partitioned table'];
+        yield 'row-level security' => [static function (Blueprint $table): void {
+            $table->enableRowSecurity();
+        }, 'row-level security'];
+        yield 'a policy' => [static function (Blueprint $table): void {
+            $table->policy('books_own')->for('select')->using('true');
+        }, 'row-level security'];
+        yield 'dropping a policy' => [static function (Blueprint $table): void {
+            $table->dropPolicy('books_own');
+        }, 'row-level security'];
     }
 
     private static function compile(SchemaGrammar $grammar, Blueprint $blueprint, string $path): void

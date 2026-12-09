@@ -146,6 +146,60 @@ final class SchemaBuilder
     }
 
     /**
+     * Let a role do the named things to a table.
+     *
+     * @param string|list<string> $privileges select, insert, update, delete, truncate, references, trigger, or all
+     * @param string $table The table
+     * @param string $role The role
+     *
+     * @throws SchemaException When the driver is not taught grants, or a privilege is unknown.
+     */
+    public function grant(string|array $privileges, string $table, string $role): void
+    {
+        $this->connection->statement($this->grammar->compileGrant(is_string($privileges) ? [$privileges] : $privileges, $table, $role, false));
+    }
+
+    /**
+     * Take the named privileges on a table away from a role.
+     *
+     * @param string|list<string> $privileges select, insert, update, delete, truncate, references, trigger, or all
+     * @param string $table The table
+     * @param string $role The role
+     *
+     * @throws SchemaException When the driver is not taught grants, or a privilege is unknown.
+     */
+    public function revoke(string|array $privileges, string $table, string $role): void
+    {
+        $this->connection->statement($this->grammar->compileGrant(is_string($privileges) ? [$privileges] : $privileges, $table, $role, true));
+    }
+
+    /**
+     * Let a role reach what is inside a schema; without it no grant on a table there counts.
+     *
+     * @param string $schema The schema
+     * @param string $role The role
+     *
+     * @throws SchemaException When the driver is not taught grants.
+     */
+    public function grantSchema(string $schema, string $role): void
+    {
+        $this->connection->statement($this->grammar->compileGrantSchema($schema, $role, false));
+    }
+
+    /**
+     * Take the use of a schema away from a role.
+     *
+     * @param string $schema The schema
+     * @param string $role The role
+     *
+     * @throws SchemaException When the driver is not taught grants.
+     */
+    public function revokeSchema(string $schema, string $role): void
+    {
+        $this->connection->statement($this->grammar->compileGrantSchema($schema, $role, true));
+    }
+
+    /**
      * Create a new table with the given blueprint callback.
      *
      * @param string $table The table name
