@@ -13,11 +13,28 @@ declare(strict_types=1);
 
 namespace PHPdot\Database\Exception;
 
+use Doctrine\DBAL\Driver\Exception as DriverException;
 use Throwable;
 
-final class QueryException extends DatabaseException
+class QueryException extends DatabaseException
 {
     /** */
+    /**
+     * The refusals the database names by SQLSTATE; anything else stays a plain QueryException.
+     *
+     * @var array<int|string, class-string<RefusalException>>
+     */
+    private const array REFUSALS = [
+        '23505' => UniqueViolationException::class,
+        '23503' => ForeignKeyViolationException::class,
+        '23514' => CheckViolationException::class,
+        '23502' => NotNullViolationException::class,
+        '42501' => InsufficientPrivilegeException::class,
+        '55P03' => LockNotAvailableException::class,
+        '40001' => SerializationFailureException::class,
+        '40P01' => DeadlockException::class,
+    ];
+
     private readonly string $sql;
 
     /**
@@ -31,7 +48,7 @@ final class QueryException extends DatabaseException
      * @param string $message Error description
      * @param \Throwable|null $previous Previous exception
      */
-    public function __construct(
+    final public function __construct(
         string $sql,
         array $bindings,
         string $message,
@@ -41,6 +58,20 @@ final class QueryException extends DatabaseException
         $this->bindings = $bindings;
 
         parent::__construct($message, 0, $previous);
+    }
+
+    /**
+     * The SQLSTATE the driver reported, read from the chain of causes.
+     */
+    private static function sqlState(Throwable|null $cause): string
+    {
+        for (; $cause !== null; $cause = $cause->getPrevious()) {
+            if ($cause instanceof DriverException && is_string($cause->getSQLState())) {
+                return $cause->getSQLState();
+            }
+        }
+
+        return '';
     }
 
     /**
@@ -75,6 +106,12 @@ final class QueryException extends DatabaseException
      */
     public static function executionFailed(string $sql, array $bindings, string $error, null|Throwable $previous = null): self
     {
+        $refusal = self::REFUSALS[self::sqlState($previous)] ?? null;
+
+        if ($refusal !== null) {
+            return $refusal::refused($sql, $bindings, $error, self::sqlState($previous), $previous);
+        }
+
         return new self(
             $sql,
             $bindings,
