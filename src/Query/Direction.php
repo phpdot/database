@@ -20,6 +20,6 @@ namespace PHPdot\Database\Query;
 
 enum Direction: string
 {
-    case Asc = 'asc';
-    case Desc = 'desc';
+    case ASC = 'asc';
+    case DESC = 'desc';
 }

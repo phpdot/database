@@ -984,15 +984,15 @@ final class Builder
      *
      * @return Builder
      */
-    public function orderBy(string|Expression $column, Direction|string $direction = Direction::Asc): self
+    public function orderBy(string|Expression $column, Direction|string $direction = Direction::ASC): self
     {
         $resolved = $direction instanceof Direction
             ? $direction
-            : (strtolower($direction) === 'desc' ? Direction::Desc : Direction::Asc);
+            : (strtolower($direction) === 'desc' ? Direction::DESC : Direction::ASC);
 
         $this->orders[] = [
             'column' => $column,
-            'direction' => $resolved === Direction::Desc ? 'DESC' : 'ASC',
+            'direction' => $resolved === Direction::DESC ? 'DESC' : 'ASC',
         ];
 
         return $this;
@@ -1007,7 +1007,7 @@ final class Builder
      */
     public function orderByDesc(string|Expression $column): self
     {
-        return $this->orderBy($column, Direction::Desc);
+        return $this->orderBy($column, Direction::DESC);
     }
 
     /**
@@ -1035,7 +1035,7 @@ final class Builder
      */
     public function latest(string $column = 'created_at'): self
     {
-        return $this->orderBy($column, Direction::Desc);
+        return $this->orderBy($column, Direction::DESC);
     }
 
     /**
@@ -1047,7 +1047,7 @@ final class Builder
      */
     public function oldest(string $column = 'created_at'): self
     {
-        return $this->orderBy($column, Direction::Asc);
+        return $this->orderBy($column, Direction::ASC);
     }
 
     /**
@@ -1712,7 +1712,7 @@ final class Builder
         null|string $after = null,
         null|string $around = null,
         string|Expression $sort = 'id',
-        Direction|string $direction = Direction::Asc,
+        Direction|string $direction = Direction::ASC,
         string $key = 'id',
         bool $fromEnd = false,
     ): WindowPaginator {
@@ -1738,7 +1738,7 @@ final class Builder
             throw new InvalidArgumentException('A window reads asc or desc.');
         }
 
-        $forward = $resolved === Direction::Asc;
+        $forward = $resolved === Direction::ASC;
         $by = [
             'sort' => $sort instanceof Expression ? $sort->value : $this->grammar->wrap($sort),
             'key' => $this->grammar->wrap($key),

@@ -303,9 +303,9 @@ trait WindowPaginateTests
             $this->windowDb()->table('window_rows')->windowPaginate(4, after: '7', sort: 'rank', direction: $direction),
         );
 
-        self::assertSame($query('desc'), $query(Direction::Desc));
-        self::assertSame($query('DESC'), $query(Direction::Desc));
-        self::assertSame($query('asc'), $query(Direction::Asc));
+        self::assertSame($query('desc'), $query(Direction::DESC));
+        self::assertSame($query('DESC'), $query(Direction::DESC));
+        self::assertSame($query('asc'), $query(Direction::ASC));
         self::assertNotSame($query('asc'), $query('desc'));
     }
 
