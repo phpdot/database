@@ -19,6 +19,8 @@ use PHPdot\Database\Schema\ColumnDefinition;
 
 final class MySqlSchemaGrammar extends SchemaGrammar
 {
+    protected const string DRIVER = 'mysql';
+
     /**
      * Compile a CREATE TABLE statement from a blueprint.
      *

@@ -21,6 +21,8 @@ use PHPdot\Database\Schema\IndexDefinition;
 
 final class SqliteSchemaGrammar extends SchemaGrammar
 {
+    protected const string DRIVER = 'sqlite';
+
     /**
      * Wrap a column name in double quotes (SQLite quoting).
      *

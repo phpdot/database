@@ -16,6 +16,7 @@ namespace PHPdot\Database\Schema;
 
 use Closure;
 use PHPdot\Database\DatabaseConnection;
+use PHPdot\Database\Exception\QueryException;
 use PHPdot\Database\Schema\Grammar\SchemaGrammar;
 
 final class SchemaBuilder
@@ -30,6 +31,60 @@ final class SchemaBuilder
         private readonly DatabaseConnection $connection,
         private readonly SchemaGrammar $grammar,
     ) {}
+
+    /**
+     * Create a schema: the namespace one application's tables live in.
+     *
+     * @param string $schema The schema name
+     *
+     * @throws QueryException When the driver has no schemas.
+     */
+    public function createSchema(string $schema): void
+    {
+        $this->connection->statement($this->grammar->compileCreateSchema($schema));
+    }
+
+    /**
+     * Drop a schema. It must be empty unless $cascade says everything inside goes with it.
+     *
+     * @param string $schema The schema name
+     * @param bool $cascade Whether its tables and everything else in it are dropped too
+     *
+     * @throws QueryException When the driver has no schemas.
+     */
+    public function dropSchema(string $schema, bool $cascade = false): void
+    {
+        $this->connection->statement($this->grammar->compileDropSchema($schema, false, $cascade));
+    }
+
+    /**
+     * Drop a schema when it exists.
+     *
+     * @param string $schema The schema name
+     * @param bool $cascade Whether its tables and everything else in it are dropped too
+     *
+     * @throws QueryException When the driver has no schemas.
+     */
+    public function dropSchemaIfExists(string $schema, bool $cascade = false): void
+    {
+        $this->connection->statement($this->grammar->compileDropSchema($schema, true, $cascade));
+    }
+
+    /**
+     * Whether the schema exists.
+     *
+     * @param string $schema The schema name
+     *
+     * @throws QueryException When the driver has no schemas.
+     */
+    public function hasSchema(string $schema): bool
+    {
+        if ($this->connection->getDriverName() !== 'pgsql') {
+            throw QueryException::unsupported('a schema', $this->connection->getDriverName());
+        }
+
+        return $this->connection->selectOne('SELECT nspname FROM pg_namespace WHERE nspname = ?', [$schema]) !== null;
+    }
 
     /**
      * Create a new table with the given blueprint callback.
@@ -128,8 +183,8 @@ final class SchemaBuilder
                 [$prefixedTable],
             ) !== null,
             'pgsql' => $this->connection->selectOne(
-                'SELECT tablename FROM pg_tables WHERE schemaname = \'public\' AND tablename = ?',
-                [$prefixedTable],
+                'SELECT tablename FROM pg_tables WHERE schemaname = ? AND tablename = ?',
+                [$this->grammar->schemaOf($table) ?? 'public', $this->connection->getTablePrefix() . $this->grammar->bare($table)],
             ) !== null,
             default => $this->connection->selectOne(
                 'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?',
@@ -169,8 +224,8 @@ final class SchemaBuilder
                 'PRAGMA table_xinfo(' . $this->grammar->wrapColumn($prefixedTable) . ')',
             ),
             'pgsql' => $this->connection->select(
-                'SELECT column_name FROM information_schema.columns WHERE table_schema = \'public\' AND table_name = ?',
-                [$prefixedTable],
+                'SELECT column_name FROM information_schema.columns WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position',
+                [$this->grammar->schemaOf($table) ?? 'public', $this->connection->getTablePrefix() . $this->grammar->bare($table)],
             ),
             default => $this->connection->select(
                 'SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?',
@@ -197,16 +252,19 @@ final class SchemaBuilder
     /**
      * Get a list of all tables in the database.
      *
+     * @param string $schema The schema to list (PostgreSQL only; other drivers ignore it)
+     *
      * @return list<string>
      */
-    public function getTables(): array
+    public function getTables(string $schema = 'public'): array
     {
         $results = match ($this->connection->getDriverName()) {
             'sqlite' => $this->connection->select(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
             ),
             'pgsql' => $this->connection->select(
-                "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
+                'SELECT tablename FROM pg_tables WHERE schemaname = ? ORDER BY tablename',
+                [$schema],
             ),
             default => $this->connection->select(
                 'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME',

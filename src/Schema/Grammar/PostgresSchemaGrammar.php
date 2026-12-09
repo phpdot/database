@@ -20,6 +20,8 @@ use PHPdot\Database\Schema\IndexDefinition;
 
 final class PostgresSchemaGrammar extends SchemaGrammar
 {
+    protected const string DRIVER = 'pgsql';
+
     /**
      * Wrap a column name in double quotes (PostgreSQL quoting).
      *
@@ -34,6 +36,22 @@ final class PostgresSchemaGrammar extends SchemaGrammar
         }
 
         return '"' . str_replace('"', '""', $column) . '"';
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function compileCreateSchema(string $schema): string
+    {
+        return 'CREATE SCHEMA ' . $this->wrapColumn($schema);
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function compileDropSchema(string $schema, bool $ifExists, bool $cascade): string
+    {
+        return 'DROP SCHEMA ' . ($ifExists ? 'IF EXISTS ' : '') . $this->wrapColumn($schema) . ($cascade ? ' CASCADE' : ' RESTRICT');
     }
 
     /**
@@ -243,7 +261,7 @@ final class PostgresSchemaGrammar extends SchemaGrammar
      */
     public function compileRename(string $from, string $to): string
     {
-        return 'ALTER TABLE ' . $this->wrapTable($from) . ' RENAME TO ' . $this->wrapColumn($this->tablePrefix . $to);
+        return 'ALTER TABLE ' . $this->wrapTable($from) . ' RENAME TO ' . $this->wrapColumn($this->tablePrefix . $this->bare($to));
     }
 
     /**
@@ -409,8 +427,8 @@ final class PostgresSchemaGrammar extends SchemaGrammar
         return match ($command['type']) {
             'dropColumn' => $this->compileDropColumns($wrappedTable, $command['data']),
             'renameColumn' => $this->compileRenameColumn($wrappedTable, $command['data']),
-            'dropIndex', 'dropUnique' => $this->compileDropIndexPg($command['data']),
-            'dropPrimary' => ['ALTER TABLE ' . $wrappedTable . ' DROP CONSTRAINT ' . $this->wrapColumn($this->tablePrefix . $table . '_pkey')],
+            'dropIndex', 'dropUnique' => $this->compileDropIndexPg($command['data'], $table),
+            'dropPrimary' => ['ALTER TABLE ' . $wrappedTable . ' DROP CONSTRAINT ' . $this->wrapColumn($this->tablePrefix . $this->bare($table) . '_pkey')],
             'dropForeign' => $this->compileDropForeignPg($wrappedTable, $command['data']),
             default => [],
         };
@@ -465,17 +483,20 @@ final class PostgresSchemaGrammar extends SchemaGrammar
      * Compile a DROP INDEX statement for PostgreSQL.
      *
      * @param array<string, mixed> $data The command data
+     * @param string $table The table the index is on: an index lives in its table's schema
      *
      * @return list<string>
      */
-    private function compileDropIndexPg(array $data): array
+    private function compileDropIndexPg(array $data, string $table): array
     {
         /**
          * @var string $name
          */
         $name = $data['name'] ?? '';
 
-        return ['DROP INDEX ' . $this->wrapColumn($name)];
+        $schema = $this->schemaOf($table);
+
+        return ['DROP INDEX ' . ($schema === null ? '' : $this->wrapColumn($schema) . '.') . $this->wrapColumn($name)];
     }
 
     /**

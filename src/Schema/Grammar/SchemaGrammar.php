@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace PHPdot\Database\Schema\Grammar;
 
+use PHPdot\Database\Exception\QueryException;
 use PHPdot\Database\Schema\Blueprint;
 use PHPdot\Database\Schema\ColumnDefinition;
 use PHPdot\Database\Schema\ForeignKeyDefinition;
@@ -21,6 +22,11 @@ use PHPdot\Database\Schema\IndexDefinition;
 
 abstract class SchemaGrammar
 {
+    /**
+     * The driver this grammar writes for, named in what it cannot do.
+     */
+    protected const string DRIVER = 'sql';
+
     protected string $tablePrefix = '';
 
     /**
@@ -110,7 +116,60 @@ abstract class SchemaGrammar
      */
     public function wrapTable(string $table): string
     {
-        return $this->wrapColumn($this->tablePrefix . $table);
+        $schema = $this->schemaOf($table);
+        $name = $this->wrapColumn($this->tablePrefix . $this->bare($table));
+
+        return $schema === null ? $name : $this->wrapColumn($schema) . '.' . $name;
+    }
+
+    /**
+     * The schema a qualified table name ("notes.folders") names, or null when it names none.
+     *
+     * @param string $table The table name, qualified or not
+     */
+    public function schemaOf(string $table): string|null
+    {
+        $dot = strrpos($table, '.');
+
+        return $dot === false ? null : substr($table, 0, $dot);
+    }
+
+    /**
+     * The table's own name, without the schema in front of it.
+     *
+     * @param string $table The table name, qualified or not
+     */
+    public function bare(string $table): string
+    {
+        $dot = strrpos($table, '.');
+
+        return $dot === false ? $table : substr($table, $dot + 1);
+    }
+
+    /**
+     * Compile CREATE SCHEMA.
+     *
+     * @param string $schema The schema name
+     *
+     * @throws QueryException When the driver has no schemas.
+     */
+    public function compileCreateSchema(string $schema): string
+    {
+        throw QueryException::unsupported('a schema', static::DRIVER);
+    }
+
+    /**
+     * Compile DROP SCHEMA.
+     *
+     * @param string $schema The schema name
+     * @param bool $ifExists Whether a missing schema is fine
+     * @param bool $cascade Whether everything inside goes with it
+     *
+     * @throws QueryException When the driver has no schemas.
+     */
+    public function compileDropSchema(string $schema, bool $ifExists, bool $cascade): string
+    {
+        throw QueryException::unsupported('a schema', static::DRIVER);
     }
 
     /**
@@ -186,7 +245,7 @@ abstract class SchemaGrammar
         $referencedColumns = $foreignKey->getReferencedColumns();
         $refColumnList = is_array($referencedColumns) ? $referencedColumns : [$referencedColumns];
 
-        $constraintName = $this->tablePrefix . $table . '_' . $column . '_foreign';
+        $constraintName = $this->tablePrefix . $this->bare($table) . '_' . $column . '_foreign';
 
         $sql = 'CONSTRAINT ' . $this->wrapColumn($constraintName)
             . ' FOREIGN KEY (' . $this->wrapColumn($column) . ')'
@@ -215,7 +274,7 @@ abstract class SchemaGrammar
      */
     protected function generateIndexName(string $table, array $columns, string $type): string
     {
-        return strtolower($this->tablePrefix . $table . '_' . implode('_', $columns) . '_' . $type);
+        return strtolower($this->tablePrefix . $this->bare($table) . '_' . implode('_', $columns) . '_' . $type);
     }
 
     /**

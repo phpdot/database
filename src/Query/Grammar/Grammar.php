@@ -1229,7 +1229,11 @@ abstract class Grammar
      */
     public function wrapTable(string $table): string
     {
-        return $this->wrap($this->tablePrefix . $table);
+        $dot = $this->tablePrefix === '' || str_contains(strtolower($table), ' as ') ? false : strrpos($table, '.');
+
+        return $dot === false
+            ? $this->wrap($this->tablePrefix . $table)
+            : $this->wrap(substr($table, 0, $dot + 1) . $this->tablePrefix . substr($table, $dot + 1));
     }
 
     /**
