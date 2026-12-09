@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PHPdot\Database\Tests\Integration\Sqlite;
 
 use PHPdot\Database\Exception\QueryException;
+use PHPdot\Database\Query\Expression;
 use PHPdot\Database\Schema\Blueprint;
 use PHPUnit\Framework\Attributes\Test;
 
@@ -260,5 +261,22 @@ final class SchemaBuilderTest extends SqliteTestCase
         });
 
         self::assertTrue($schema->hasColumn('articles', 'deleted_at'));
+    }
+
+    #[Test]
+    public function aDefaultCanBeAnExpressionTheDatabaseComputes(): void
+    {
+        $this->db->schema()->create('tokens', static function (Blueprint $table): void {
+            $table->id();
+            $table->string('code')->default(new Expression('lower(hex(randomblob(4)))'));
+        });
+
+        $this->db->unprepared('INSERT INTO tokens DEFAULT VALUES');
+        $this->db->unprepared('INSERT INTO tokens DEFAULT VALUES');
+
+        $codes = $this->db->table('tokens')->pluck('code');
+
+        self::assertCount(2, array_unique($codes));
+        self::assertMatchesRegularExpression('/^[0-9a-f]{8}$/', is_string($codes[0] ?? null) ? $codes[0] : '');
     }
 }

@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace PHPdot\Database\Schema\Grammar;
 
 use PHPdot\Database\Exception\QueryException;
+use PHPdot\Database\Query\Expression;
 use PHPdot\Database\Schema\Blueprint;
 use PHPdot\Database\Schema\ColumnDefinition;
 use PHPdot\Database\Schema\ForeignKeyDefinition;
@@ -423,7 +424,8 @@ abstract class SchemaGrammar
     }
 
     /**
-     * Get a default value SQL representation.
+     * Get a default value SQL representation. An Expression is a value the database computes
+     * for each row (`uuidv7()`, `clock_timestamp()`): written as it is, never quoted.
      *
      * @param mixed $value The default value
      *
@@ -431,6 +433,10 @@ abstract class SchemaGrammar
      */
     protected function getDefaultValue(mixed $value): string
     {
+        if ($value instanceof Expression) {
+            return '(' . $value->value . ')';
+        }
+
         if ($value === true) {
             return '1';
         }

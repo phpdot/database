@@ -50,7 +50,7 @@ final class ColumnDefinition
     /**
      * Set a default value for the column.
      *
-     * @param mixed $value The default value
+     * @param mixed $value The default value; an Expression is computed by the database for each row
      *
      * @return ColumnDefinition
      */

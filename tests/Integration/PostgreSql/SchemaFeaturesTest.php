@@ -14,6 +14,7 @@ namespace PHPdot\Database\Tests\Integration\PostgreSql;
 
 use PHPdot\Database\Exception\CheckViolationException;
 use PHPdot\Database\Exception\UniqueViolationException;
+use PHPdot\Database\Query\Expression;
 use PHPdot\Database\Schema\Blueprint;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
@@ -120,6 +121,39 @@ final class SchemaFeaturesTest extends PostgreSqlTestCase
 
         self::assertSame(['books_title_length'], $this->checks());
         $this->db->table('shelf.books')->insert(['title' => 'next', 'status' => 'LOST']);
+    }
+
+    #[Test]
+    public function aDefaultCanBeAnExpressionTheDatabaseComputesForEachRow(): void
+    {
+        $schema = $this->db->schema();
+        $schema->create('shelf.books', static function (Blueprint $table): void {
+            $table->uuid('id')->default(new Expression('uuidv7()'))->primary();
+            $table->string('title')->default('untitled');
+            $table->timestamp('modified_at', 6)->default(new Expression('clock_timestamp()'));
+        });
+        $schema->table('shelf.books', static function (Blueprint $table): void {
+            $table->uuid('batch')->default(new Expression('uuidv7()'));
+        });
+
+        $this->db->table('shelf.books')->insert(['title' => 'first']);
+        $this->db->unprepared('INSERT INTO shelf.books DEFAULT VALUES');
+
+        $rows = $this->db->select('SELECT id, title, batch, modified_at FROM shelf.books ORDER BY id')->all();
+
+        self::assertSame(['first', 'untitled'], array_column($rows, 'title'));
+        self::assertCount(2, array_unique(array_column($rows, 'id')), 'each row got its own id');
+
+        foreach ($rows as $row) {
+            self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-/', is_string($row['id']) ? $row['id'] : '');
+            self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-7/', is_string($row['batch']) ? $row['batch'] : '');
+            self::assertNotNull($row['modified_at']);
+        }
+
+        self::assertSame(
+            ['batch' => 'uuidv7()', 'id' => 'uuidv7()', 'modified_at' => 'clock_timestamp()', 'title' => "'untitled'::character varying"],
+            array_column($this->db->select("SELECT column_name, column_default FROM information_schema.columns WHERE table_schema = 'shelf' AND table_name = 'books' ORDER BY column_name")->all(), 'column_default', 'column_name'),
+        );
     }
 
     /**
