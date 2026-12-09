@@ -158,6 +158,91 @@ that cannot become one, or that another migration under the path already carries
 (`{database}/migrations`); `--status` lists every migration with its batch, and `--pretend` prints the SQL
 without changing anything.
 
+### Beyond columns (PostgreSQL)
+
+What a migration needs besides columns, without a raw statement. PostgreSQL writes these; the
+MySQL and SQLite grammars refuse them with a `SchemaException` instead of skipping them.
+
+```php
+use PHPdot\Database\Query\Expression;
+use PHPdot\Database\Schema\Blueprint;
+
+$schema = $db->schema();
+
+$schema->createSchema('notes');                       // one schema per application
+$schema->createFunction('control.touch', <<<'PLPGSQL'
+    BEGIN
+        NEW.modified_at := clock_timestamp();
+        NEW.revision := OLD.revision + 1;
+        RETURN NEW;
+    END;
+    PLPGSQL);                                         // the one place plpgsql is written
+
+$schema->create('notes.notes', function (Blueprint $table): void {   // "schema.table"
+    $table->uuid('id')->default(new Expression('uuidv7()'))->primary();
+    $table->string('title');
+    $table->string('status');
+    $table->integer('revision')->default(1);
+    $table->timestamp('modified_at', 6)->default(new Expression('clock_timestamp()'));
+    $table->timestamp('deleted_at')->nullable();
+
+    $table->check('notes_title_length', 'char_length(title) BETWEEN 1 AND 200');
+    $table->check('notes_status_known', "status IN ('DRAFT', 'PUBLISHED')");
+    $table->unique('title', 'notes_title_live')
+        ->where('deleted_at IS NULL')
+        ->comment('one live note per title');
+    $table->trigger('notes_touch')->before('update')->execute('control.touch');
+
+    $table->enableRowSecurity();
+    $table->policy('notes_read')->for('select')->to('app')->using('true');
+});
+
+$schema->grantSchema('notes', 'app');
+$schema->grant(['select', 'insert', 'update'], 'notes.notes', 'app');
+```
+
+| Need | How |
+|---|---|
+| Schema | `createSchema()`, `dropSchema($name, cascade: false)`, `dropSchemaIfExists()`, `hasSchema()`, `getTables($schema)`; any table name may be `schema.table` |
+| Named CHECK | `$table->check($name, $sql)`, `dropCheck($name)` |
+| Partial index, index comment | `->where($sql)` and `->comment($text)` on `index()` / `unique()` |
+| Default expression | `->default(new Expression('uuidv7()'))` (every driver) |
+| Function | `createFunction($name, $body, returns: 'trigger', language: 'plpgsql', arguments: '')`, `dropFunction()`, `dropFunctionIfExists()` |
+| Trigger | `$table->trigger($name)->before('update')` / `->after('insert', 'delete')`, `->forEachStatement()`, `->when($sql)`, `->execute($function)`; `dropTrigger($name)` |
+| Row-level security | `enableRowSecurity()`, `disableRowSecurity()`, `forceRowSecurity()`, `policy($name)->for()->to()->using()->withCheck()`, `dropPolicy($name)` |
+| Grants | `grant($privileges, $table, $role)`, `revoke()`, `grantSchema($schema, $role)`, `revokeSchema()` |
+| Partitions | `$table->partitionByRange('created_at')` when creating, then `createPartition($name, $of, $from, $to)`; `drop($name)` removes one |
+
+Each of these works in `create()` and in `table()` (except partitioning, which a table has from
+birth), and each has its drop for `down()`.
+
+### What the database refuses
+
+A statement the database refuses for a reason it names is thrown as a `RefusalException` (still a
+`QueryException`), typed by its SQLSTATE, so nothing reads a message:
+
+| Exception | SQLSTATE |
+|---|---|
+| `UniqueViolationException` | `23505` |
+| `ForeignKeyViolationException` | `23503` |
+| `CheckViolationException` | `23514` |
+| `NotNullViolationException` | `23502` |
+| `InsufficientPrivilegeException` | `42501` (privileges, row-level security) |
+| `LockNotAvailableException` | `55P03` |
+| `SerializationFailureException` / `DeadlockException` | `40001` / `40P01`, once the retries are spent |
+
+```php
+try {
+    $db->table('notes.notes')->insert($row);
+} catch (UniqueViolationException $refused) {
+    $refused->getConstraint();   // 'notes_title_live' -> the title field
+}
+```
+
+`getSqlState()`, `getConstraint()`, `getTable()` and `getColumn()` carry what the database said;
+one it did not name is `null` (PostgreSQL names no table for a unique violation). Any other
+failure stays a plain `QueryException`.
+
 ### Transactions
 
 ```php
