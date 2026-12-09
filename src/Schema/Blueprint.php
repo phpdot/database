@@ -766,6 +766,33 @@ final class Blueprint
     }
 
     /**
+     * Add a trigger to the table. Say when it fires and which function it runs.
+     *
+     * @param string $name The trigger name
+     *
+     * @return TriggerDefinition
+     */
+    public function trigger(string $name): TriggerDefinition
+    {
+        $trigger = new TriggerDefinition($name);
+        $this->commands[] = ['type' => 'trigger', 'data' => ['trigger' => $trigger]];
+
+        return $trigger;
+    }
+
+    /**
+     * Drop a trigger from the table.
+     *
+     * @param string $name The trigger name
+     *
+     * @return void
+     */
+    public function dropTrigger(string $name): void
+    {
+        $this->commands[] = ['type' => 'dropTrigger', 'data' => ['name' => $name]];
+    }
+
+    /**
      * Drop one or more columns from the table.
      *
      * @param string|list<string> $columns The column(s) to drop

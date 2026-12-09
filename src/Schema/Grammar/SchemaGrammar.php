@@ -36,6 +36,8 @@ abstract class SchemaGrammar
     protected const array POSTGRES_ONLY = [
         'check' => 'a named check',
         'dropCheck' => 'a named check',
+        'trigger' => 'a trigger',
+        'dropTrigger' => 'a trigger',
     ];
 
     protected string $tablePrefix = '';
@@ -161,6 +163,48 @@ abstract class SchemaGrammar
                 throw SchemaException::unsupportedOperation(self::POSTGRES_ONLY[$command['type']], static::DRIVER);
             }
         }
+    }
+
+    /**
+     * Compile CREATE OR REPLACE FUNCTION.
+     *
+     * @param string $name The function name, qualified or not
+     * @param string $body The function body, in its own language
+     * @param string $returns The return type
+     * @param string $language The language the body is written in
+     * @param string $arguments The argument list, written as it is
+     *
+     * @throws SchemaException When the driver has no such functions.
+     */
+    public function compileCreateFunction(string $name, string $body, string $returns, string $language, string $arguments): string
+    {
+        throw SchemaException::unsupportedOperation('a function', static::DRIVER);
+    }
+
+    /**
+     * Compile DROP FUNCTION.
+     *
+     * @param string $name The function name, qualified or not
+     * @param string $arguments The argument list, written as it is
+     * @param bool $ifExists Whether a missing function is fine
+     *
+     * @throws SchemaException When the driver has no such functions.
+     */
+    public function compileDropFunction(string $name, string $arguments, bool $ifExists): string
+    {
+        throw SchemaException::unsupportedOperation('a function', static::DRIVER);
+    }
+
+    /**
+     * Quote a name that may carry its schema ("control.touch"); no table prefix is added.
+     *
+     * @param string $name The name, qualified or not
+     */
+    public function wrapQualified(string $name): string
+    {
+        $schema = $this->schemaOf($name);
+
+        return ($schema === null ? '' : $this->wrapColumn($schema) . '.') . $this->wrapColumn($this->bare($name));
     }
 
     /**

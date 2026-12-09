@@ -64,6 +64,12 @@ final class PostgresOnlyFeaturesTest extends TestCase
         yield 'dropping a named check' => [static function (Blueprint $table): void {
             $table->dropCheck('books_title_length');
         }, 'a named check'];
+        yield 'a trigger' => [static function (Blueprint $table): void {
+            $table->trigger('books_touch')->before('update')->execute('touch');
+        }, 'a trigger'];
+        yield 'dropping a trigger' => [static function (Blueprint $table): void {
+            $table->dropTrigger('books_touch');
+        }, 'a trigger'];
     }
 
     private static function compile(SchemaGrammar $grammar, Blueprint $blueprint, string $path): void

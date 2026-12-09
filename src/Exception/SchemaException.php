@@ -66,6 +66,17 @@ final class SchemaException extends DatabaseException
      *
      * @return SchemaException
      */
+    /**
+     * A definition that was left unfinished.
+     *
+     * @param string $what What was being defined
+     * @param string $missing What it still needs
+     */
+    public static function incomplete(string $what, string $missing): self
+    {
+        return new self(sprintf('%s is incomplete: %s', $what, $missing));
+    }
+
     public static function unsupportedOperation(string $operation, string $driver): self
     {
         return new self(

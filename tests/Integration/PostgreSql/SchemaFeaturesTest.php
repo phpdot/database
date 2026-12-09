@@ -13,9 +13,11 @@ declare(strict_types=1);
 namespace PHPdot\Database\Tests\Integration\PostgreSql;
 
 use PHPdot\Database\Exception\CheckViolationException;
+use PHPdot\Database\Exception\SchemaException;
 use PHPdot\Database\Exception\UniqueViolationException;
 use PHPdot\Database\Query\Expression;
 use PHPdot\Database\Schema\Blueprint;
+use PHPdot\Database\Schema\TriggerDefinition;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 
@@ -154,6 +156,107 @@ final class SchemaFeaturesTest extends PostgreSqlTestCase
             ['batch' => 'uuidv7()', 'id' => 'uuidv7()', 'modified_at' => 'clock_timestamp()', 'title' => "'untitled'::character varying"],
             array_column($this->db->select("SELECT column_name, column_default FROM information_schema.columns WHERE table_schema = 'shelf' AND table_name = 'books' ORDER BY column_name")->all(), 'column_default', 'column_name'),
         );
+    }
+
+    #[Test]
+    public function oneSharedFunctionTouchesTheRowsOfEveryTableThatTriggersIt(): void
+    {
+        $schema = $this->db->schema();
+        $schema->createFunction('shelf.touch', <<<'PLPGSQL'
+            BEGIN
+                NEW.modified_at := clock_timestamp();
+                NEW.revision := OLD.revision + 1;
+                RETURN NEW;
+            END;
+            PLPGSQL);
+
+        foreach (['shelf.books', 'shelf.authors'] as $name) {
+            $schema->create($name, static function (Blueprint $table): void {
+                $table->id();
+                $table->string('title');
+                $table->integer('revision')->default(1);
+                $table->timestamp('modified_at', 6)->default(new Expression('clock_timestamp()'));
+                $table->trigger('touch')->before('update')->execute('shelf.touch');
+            });
+        }
+
+        $this->db->table('shelf.books')->insert(['title' => 'first']);
+        $this->db->table('shelf.authors')->insert(['title' => 'ada']);
+        $before = $this->db->selectOne('SELECT modified_at FROM shelf.books')['modified_at'] ?? null;
+
+        $this->db->table('shelf.books')->where('id', 1)->update(['title' => 'second']);
+        $this->db->table('shelf.books')->where('id', 1)->update(['title' => 'third']);
+        $this->db->table('shelf.authors')->where('id', 1)->update(['title' => 'grace']);
+
+        $book = $this->db->selectOne('SELECT revision, modified_at FROM shelf.books') ?? [];
+
+        self::assertSame(3, $book['revision'] ?? null);
+        self::assertGreaterThan($before, $book['modified_at'] ?? null);
+        self::assertSame(2, $this->db->selectOne('SELECT revision FROM shelf.authors')['revision'] ?? null);
+        self::assertSame(
+            [['authors', 'touch'], ['books', 'touch']],
+            array_map(static fn(array $row): array => [$row['event_object_table'], $row['trigger_name']], $this->db->select("SELECT event_object_table, trigger_name FROM information_schema.triggers WHERE trigger_schema = 'shelf' ORDER BY event_object_table")->all()),
+        );
+
+        $schema->table('shelf.books', static function (Blueprint $table): void {
+            $table->dropTrigger('touch');
+        });
+        $this->db->table('shelf.books')->where('id', 1)->update(['title' => 'fourth']);
+
+        self::assertSame(3, $this->db->selectOne('SELECT revision FROM shelf.books')['revision'] ?? null, 'no trigger, no bump');
+
+        $schema->table('shelf.authors', static function (Blueprint $table): void {
+            $table->dropTrigger('touch');
+        });
+        $schema->dropFunction('shelf.touch');
+        $schema->dropFunctionIfExists('shelf.touch');
+
+        self::assertNull($this->db->selectOne("SELECT proname FROM pg_proc WHERE proname = 'touch' AND pronamespace = 'shelf'::regnamespace"));
+    }
+
+    #[Test]
+    public function aTriggerFiresOnlyWhenAndWhereItWasTold(): void
+    {
+        $schema = $this->db->schema();
+        $schema->createFunction('shelf.count_it', "BEGIN UPDATE shelf.counts SET n = n + 1; RETURN NULL; END;");
+        $schema->create('shelf.counts', static function (Blueprint $table): void {
+            $table->integer('n');
+        });
+        $this->db->table('shelf.counts')->insert(['n' => 0]);
+        $schema->create('shelf.books', static function (Blueprint $table): void {
+            $table->id();
+            $table->string('title');
+            $table->trigger('books_counted')->after('insert', 'delete')->forEachStatement()->execute('shelf.count_it');
+            $table->trigger('books_retitled')->after('update')->when('OLD.title IS DISTINCT FROM NEW.title')->execute('shelf.count_it');
+        });
+
+        $this->db->insert('INSERT INTO shelf.books (title) VALUES (?), (?), (?)', ['a', 'b', 'c']);
+        self::assertSame(1, $this->db->selectOne('SELECT n FROM shelf.counts')['n'] ?? null, 'three rows, one statement');
+
+        $this->db->table('shelf.books')->where('id', 1)->update(['title' => 'a']);
+        self::assertSame(1, $this->db->selectOne('SELECT n FROM shelf.counts')['n'] ?? null, 'the title did not change');
+
+        $this->db->table('shelf.books')->where('id', 1)->update(['title' => 'z']);
+        self::assertSame(2, $this->db->selectOne('SELECT n FROM shelf.counts')['n'] ?? null);
+    }
+
+    #[Test]
+    public function anUnfinishedTriggerIsRefusedBeforeAnythingIsCreated(): void
+    {
+        foreach ([
+            'say before() or after()' => static fn(Blueprint $table): TriggerDefinition => $table->trigger('books_touch')->execute('shelf.touch'),
+            'say which function' => static fn(Blueprint $table): TriggerDefinition => $table->trigger('books_touch')->before('update'),
+            'insert, update or delete' => static fn(Blueprint $table): TriggerDefinition => $table->trigger('books_touch')->before('truncate')->execute('shelf.touch'),
+        ] as $says => $unfinished) {
+            try {
+                $this->db->schema()->table('shelf.books', static function (Blueprint $table) use ($unfinished): void {
+                    $unfinished($table);
+                });
+                self::fail('an unfinished trigger was accepted');
+            } catch (SchemaException $refused) {
+                self::assertStringContainsString($says, $refused->getMessage());
+            }
+        }
     }
 
     /**

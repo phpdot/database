@@ -14,9 +14,11 @@ declare(strict_types=1);
 
 namespace PHPdot\Database\Schema\Grammar;
 
+use PHPdot\Database\Exception\SchemaException;
 use PHPdot\Database\Schema\Blueprint;
 use PHPdot\Database\Schema\ColumnDefinition;
 use PHPdot\Database\Schema\IndexDefinition;
+use PHPdot\Database\Schema\TriggerDefinition;
 
 final class PostgresSchemaGrammar extends SchemaGrammar
 {
@@ -66,6 +68,54 @@ final class PostgresSchemaGrammar extends SchemaGrammar
         }
 
         return $statements;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function compileCreateFunction(string $name, string $body, string $returns, string $language, string $arguments): string
+    {
+        $tag = '$fn$';
+
+        if (str_contains($body, $tag)) {
+            throw SchemaException::incomplete('Function ' . $name, 'its body may not contain ' . $tag);
+        }
+
+        return 'CREATE OR REPLACE FUNCTION ' . $this->wrapQualified($name) . '(' . $arguments . ') RETURNS ' . $returns
+            . ' LANGUAGE ' . $language . ' AS ' . $tag . "\n" . $body . "\n" . $tag;
+    }
+
+    /**
+     * @inheritDoc
+     */
+    public function compileDropFunction(string $name, string $arguments, bool $ifExists): string
+    {
+        return 'DROP FUNCTION ' . ($ifExists ? 'IF EXISTS ' : '') . $this->wrapQualified($name) . '(' . $arguments . ')';
+    }
+
+    /**
+     * @throws SchemaException When the trigger was left without its timing, its events or its function.
+     */
+    private function compileTrigger(mixed $trigger, string $wrappedTable): string
+    {
+        if (!$trigger instanceof TriggerDefinition) {
+            throw SchemaException::incomplete('A trigger', 'it has no definition');
+        }
+
+        $events = array_map(strtoupper(...), $trigger->getEvents());
+
+        if ($trigger->getTiming() === '' || $events === [] || array_diff($events, ['INSERT', 'UPDATE', 'DELETE']) !== []) {
+            throw SchemaException::incomplete('Trigger ' . $trigger->getName(), 'say before() or after() with insert, update or delete');
+        }
+
+        if ($trigger->getFunction() === '') {
+            throw SchemaException::incomplete('Trigger ' . $trigger->getName(), 'say which function it executes');
+        }
+
+        return 'CREATE TRIGGER ' . $this->wrapColumn($trigger->getName()) . ' ' . $trigger->getTiming() . ' ' . implode(' OR ', $events)
+            . ' ON ' . $wrappedTable . ' FOR EACH ' . ($trigger->isForEachRow() ? 'ROW' : 'STATEMENT')
+            . ($trigger->getCondition() === '' ? '' : ' WHEN (' . $trigger->getCondition() . ')')
+            . ' EXECUTE FUNCTION ' . $this->wrapQualified($trigger->getFunction()) . '()';
     }
 
     /**
@@ -473,6 +523,8 @@ final class PostgresSchemaGrammar extends SchemaGrammar
             'dropPrimary' => ['ALTER TABLE ' . $wrappedTable . ' DROP CONSTRAINT ' . $this->wrapColumn($this->tablePrefix . $this->bare($table) . '_pkey')],
             'dropForeign' => $this->compileDropForeignPg($wrappedTable, $command['data']),
             'check' => ['ALTER TABLE ' . $wrappedTable . ' ADD CONSTRAINT ' . $this->wrapColumn(self::text($command['data'], 'name')) . ' CHECK (' . self::text($command['data'], 'expression') . ')'],
+            'trigger' => [$this->compileTrigger($command['data']['trigger'] ?? null, $wrappedTable)],
+            'dropTrigger' => ['DROP TRIGGER ' . $this->wrapColumn(self::text($command['data'], 'name')) . ' ON ' . $wrappedTable],
             'dropCheck' => ['ALTER TABLE ' . $wrappedTable . ' DROP CONSTRAINT ' . $this->wrapColumn(self::text($command['data'], 'name'))],
             default => [],
         };

@@ -87,6 +87,49 @@ final class SchemaBuilder
     }
 
     /**
+     * Create a function, or replace the one of that name: the one place a body in the database's
+     * own language (plpgsql) is written. A trigger function takes no arguments and returns trigger.
+     *
+     * @param string $name The function name, qualified or not ("control.touch")
+     * @param string $body The body, in the function's language
+     * @param string $returns The return type
+     * @param string $language The language the body is written in
+     * @param string $arguments The argument list, written as it is
+     *
+     * @throws SchemaException When the driver has no such functions.
+     */
+    public function createFunction(string $name, string $body, string $returns = 'trigger', string $language = 'plpgsql', string $arguments = ''): void
+    {
+        $this->connection->unprepared($this->grammar->compileCreateFunction($name, $body, $returns, $language, $arguments));
+    }
+
+    /**
+     * Drop a function.
+     *
+     * @param string $name The function name, qualified or not
+     * @param string $arguments The argument list it was created with
+     *
+     * @throws SchemaException When the driver has no such functions.
+     */
+    public function dropFunction(string $name, string $arguments = ''): void
+    {
+        $this->connection->unprepared($this->grammar->compileDropFunction($name, $arguments, false));
+    }
+
+    /**
+     * Drop a function when it exists.
+     *
+     * @param string $name The function name, qualified or not
+     * @param string $arguments The argument list it was created with
+     *
+     * @throws SchemaException When the driver has no such functions.
+     */
+    public function dropFunctionIfExists(string $name, string $arguments = ''): void
+    {
+        $this->connection->unprepared($this->grammar->compileDropFunction($name, $arguments, true));
+    }
+
+    /**
      * Create a new table with the given blueprint callback.
      *
      * @param string $table The table name
