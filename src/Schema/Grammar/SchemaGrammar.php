@@ -27,6 +27,16 @@ abstract class SchemaGrammar
      */
     protected const string DRIVER = 'sql';
 
+    /**
+     * Blueprint commands only the PostgreSQL grammar compiles, with the name each is refused by.
+     *
+     * @var array<string, string>
+     */
+    protected const array POSTGRES_ONLY = [
+        'check' => 'a named check',
+        'dropCheck' => 'a named check',
+    ];
+
     protected string $tablePrefix = '';
 
     /**
@@ -120,6 +130,36 @@ abstract class SchemaGrammar
         $name = $this->wrapColumn($this->tablePrefix . $this->bare($table));
 
         return $schema === null ? $name : $this->wrapColumn($schema) . '.' . $name;
+    }
+
+    /**
+     * The statements that follow CREATE TABLE and its indexes: what a blueprint asks for beyond
+     * columns, indexes and foreign keys.
+     *
+     * @param Blueprint $blueprint The table blueprint
+     *
+     * @return list<string>
+     */
+    public function compileAfterCreate(Blueprint $blueprint): array
+    {
+        return [];
+    }
+
+    /**
+     * Refuse a blueprint that asks for what only PostgreSQL is taught: a driver that cannot do
+     * it says so before anything is created, never skips it.
+     *
+     * @param Blueprint $blueprint The table blueprint
+     *
+     * @throws QueryException When the blueprint asks for it.
+     */
+    protected function refuseWhatOnlyPostgresDoes(Blueprint $blueprint): void
+    {
+        foreach ($blueprint->getCommands() as $command) {
+            if (isset(self::POSTGRES_ONLY[$command['type']])) {
+                throw QueryException::unsupported(self::POSTGRES_ONLY[$command['type']], static::DRIVER);
+            }
+        }
     }
 
     /**

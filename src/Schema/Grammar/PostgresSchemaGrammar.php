@@ -55,6 +55,28 @@ final class PostgresSchemaGrammar extends SchemaGrammar
     }
 
     /**
+     * @inheritDoc
+     */
+    public function compileAfterCreate(Blueprint $blueprint): array
+    {
+        $statements = [];
+
+        foreach ($blueprint->getCommands() as $command) {
+            array_push($statements, ...$this->compileCommand($command, $blueprint->getTable()));
+        }
+
+        return $statements;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private static function text(array $data, string $key): string
+    {
+        return is_string($data[$key] ?? null) ? $data[$key] : '';
+    }
+
+    /**
      * Compile a CREATE TABLE statement from a blueprint.
      *
      * @param Blueprint $blueprint The table blueprint
@@ -450,6 +472,8 @@ final class PostgresSchemaGrammar extends SchemaGrammar
             'dropIndex', 'dropUnique' => $this->compileDropIndexPg($command['data'], $table),
             'dropPrimary' => ['ALTER TABLE ' . $wrappedTable . ' DROP CONSTRAINT ' . $this->wrapColumn($this->tablePrefix . $this->bare($table) . '_pkey')],
             'dropForeign' => $this->compileDropForeignPg($wrappedTable, $command['data']),
+            'check' => ['ALTER TABLE ' . $wrappedTable . ' ADD CONSTRAINT ' . $this->wrapColumn(self::text($command['data'], 'name')) . ' CHECK (' . self::text($command['data'], 'expression') . ')'],
+            'dropCheck' => ['ALTER TABLE ' . $wrappedTable . ' DROP CONSTRAINT ' . $this->wrapColumn(self::text($command['data'], 'name'))],
             default => [],
         };
     }

@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace PHPdot\Database\Tests\Integration\PostgreSql;
 
+use PHPdot\Database\Exception\CheckViolationException;
 use PHPdot\Database\Exception\UniqueViolationException;
 use PHPdot\Database\Schema\Blueprint;
 use PHPUnit\Framework\Attributes\Group;
@@ -84,6 +85,52 @@ final class SchemaFeaturesTest extends PostgreSqlTestCase
         });
 
         self::assertSame('', $this->indexDefinition('books_by_title'));
+    }
+
+    #[Test]
+    public function aNamedCheckRefusesTheRowAndTheRefusalCarriesItsName(): void
+    {
+        $schema = $this->db->schema();
+        $schema->create('shelf.books', static function (Blueprint $table): void {
+            $table->id();
+            $table->string('title');
+            $table->string('status');
+            $table->check('books_title_length', 'char_length(title) BETWEEN 1 AND 5');
+        });
+        $schema->table('shelf.books', static function (Blueprint $table): void {
+            $table->check('books_status_known', "status IN ('DRAFT', 'PUBLISHED')");
+        });
+
+        $this->db->table('shelf.books')->insert(['title' => 'first', 'status' => 'DRAFT']);
+
+        foreach ([['books_title_length', ['title' => 'too long', 'status' => 'DRAFT']], ['books_status_known', ['title' => 'next', 'status' => 'LOST']]] as [$check, $row]) {
+            try {
+                $this->db->table('shelf.books')->insert($row);
+                self::fail($check . ' let the row in');
+            } catch (CheckViolationException $refused) {
+                self::assertSame([$check, 'books'], [$refused->getConstraint(), $refused->getTable()]);
+            }
+        }
+
+        self::assertSame(['books_status_known', 'books_title_length'], $this->checks());
+
+        $schema->table('shelf.books', static function (Blueprint $table): void {
+            $table->dropCheck('books_status_known');
+        });
+
+        self::assertSame(['books_title_length'], $this->checks());
+        $this->db->table('shelf.books')->insert(['title' => 'next', 'status' => 'LOST']);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function checks(): array
+    {
+        return array_values(array_map(
+            static fn(array $row): string => is_string($row['conname'] ?? null) ? $row['conname'] : '',
+            $this->db->select("SELECT conname FROM pg_constraint WHERE contype = 'c' AND conrelid = 'shelf.books'::regclass ORDER BY conname")->all(),
+        ));
     }
 
     private function indexDefinition(string $index): string

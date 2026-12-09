@@ -46,6 +46,8 @@ final class SqliteSchemaGrammar extends SchemaGrammar
      */
     public function compileCreate(Blueprint $blueprint): string
     {
+        $this->refuseWhatOnlyPostgresDoes($blueprint);
+
         $columns = [];
         foreach ($blueprint->getColumns() as $column) {
             $columns[] = $this->compileColumn($column);
@@ -131,6 +133,8 @@ final class SqliteSchemaGrammar extends SchemaGrammar
      */
     public function compileAlter(Blueprint $blueprint): array
     {
+        $this->refuseWhatOnlyPostgresDoes($blueprint);
+
         $statements = [];
         $table = $this->wrapTable($blueprint->getTable());
 

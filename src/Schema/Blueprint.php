@@ -740,6 +740,32 @@ final class Blueprint
     }
 
     /**
+     * Add a named CHECK constraint: a text bound that equals the PHP constant, a closed set of
+     * words. The name is what a refusal carries, so a repository maps it to a field.
+     *
+     * @param string $name The constraint name
+     * @param string $expression The SQL condition every row must hold, written as it is
+     *
+     * @return void
+     */
+    public function check(string $name, string $expression): void
+    {
+        $this->commands[] = ['type' => 'check', 'data' => ['name' => $name, 'expression' => $expression]];
+    }
+
+    /**
+     * Drop a named CHECK constraint.
+     *
+     * @param string $name The constraint name
+     *
+     * @return void
+     */
+    public function dropCheck(string $name): void
+    {
+        $this->commands[] = ['type' => 'dropCheck', 'data' => ['name' => $name]];
+    }
+
+    /**
      * Drop one or more columns from the table.
      *
      * @param string|list<string> $columns The column(s) to drop

@@ -58,6 +58,12 @@ final class PostgresOnlyFeaturesTest extends TestCase
         yield 'an index comment' => [static function (Blueprint $table): void {
             $table->index('title')->comment('the list page');
         }, 'an index comment'];
+        yield 'a named check' => [static function (Blueprint $table): void {
+            $table->check('books_title_length', 'char_length(title) <= 200');
+        }, 'a named check'];
+        yield 'dropping a named check' => [static function (Blueprint $table): void {
+            $table->dropCheck('books_title_length');
+        }, 'a named check'];
     }
 
     private static function compile(SchemaGrammar $grammar, Blueprint $blueprint, string $path): void

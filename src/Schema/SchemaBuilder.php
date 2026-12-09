@@ -104,6 +104,10 @@ final class SchemaBuilder
         foreach ($this->grammar->compileCreateIndexes($blueprint) as $indexSql) {
             $this->connection->statement($indexSql);
         }
+
+        foreach ($this->grammar->compileAfterCreate($blueprint) as $sql) {
+            $this->connection->statement($sql);
+        }
     }
 
     /**
