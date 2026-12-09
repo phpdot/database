@@ -23,6 +23,7 @@ use Doctrine\DBAL\Exception\ConnectionException as DbalConnectionException;
 use Doctrine\DBAL\Exception\RetryableException as DbalRetryableException;
 use Doctrine\DBAL\ParameterType;
 use PDO;
+use PHPdot\Contracts\Database\TransactionInterface;
 use PHPdot\Database\Connection\ConnectionConfig;
 use PHPdot\Database\Exception\ConnectionException;
 use PHPdot\Database\Exception\DatabaseException;
@@ -42,7 +43,7 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Throwable;
 
-final class DatabaseConnection
+final class DatabaseConnection implements TransactionInterface
 {
     private DbalConnection $dbal;
 
@@ -565,7 +566,7 @@ final class DatabaseConnection
      *
      * @template T
      *
-     * @param \Closure(DatabaseConnection): T $callback
+     * @param (\Closure(DatabaseConnection): T)|(\Closure(): T) $callback Given this connection; work that takes nothing is run as it is
      * @param int $maxRetries Maximum number of attempts (deadlock retry, top-level only)
      *
      * @throws \Throwable When the transaction fails after all retries

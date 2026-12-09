@@ -18,9 +18,6 @@ namespace PHPdot\Database;
 
 use Closure;
 use InvalidArgumentException;
-use PHPdot\Container\Attribute\Binds;
-use PHPdot\Container\Attribute\Singleton;
-use PHPdot\Contracts\Database\TransactionInterface;
 use PHPdot\Database\Config\DatabaseConfig;
 use PHPdot\Database\Connection\ConnectionFactory;
 use PHPdot\Database\Exception\ConnectionException;
@@ -31,9 +28,7 @@ use PHPdot\Database\Schema\SchemaBuilder;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 
-#[Singleton]
-#[Binds(TransactionInterface::class)]
-final class DatabaseManager implements TransactionInterface
+final class DatabaseManager
 {
     /**
      * @var array<string, DatabaseConnection>
@@ -154,7 +149,7 @@ final class DatabaseManager implements TransactionInterface
      *
      * @template T
      *
-     * @param (\Closure(DatabaseConnection): T)|(\Closure(): T) $callback Given the connection; work that takes nothing is run as it is
+     * @param \Closure(DatabaseConnection): T $callback
      * @param int $maxRetries Maximum number of attempts (for deadlock retry)
      *
      * @return T
