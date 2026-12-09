@@ -215,30 +215,36 @@ abstract class SchemaGrammar
     }
 
     /**
-     * Compile GRANT or REVOKE of table privileges for a role.
+     * Compile GRANT or REVOKE of privileges on one thing for roles.
      *
-     * @param list<string> $privileges select, insert, update, delete, truncate, references, trigger, or all
-     * @param string $table The table
-     * @param string $role The role
+     * @param string $kind table, sequence, function or schema
+     * @param string $name What the privileges are on, qualified or not
+     * @param list<string> $privileges The privileges, as the kind knows them
+     * @param list<string> $roles The roles; `public` is every role
      * @param bool $revoke Whether the privileges are taken away instead of given
+     * @param list<string> $columns For a table: the only columns the privileges reach
+     * @param string $arguments For a function: its argument list, written as it is
      *
      * @throws SchemaException When the driver is not taught grants, or a privilege is unknown.
      */
-    public function compileGrant(array $privileges, string $table, string $role, bool $revoke): string
+    public function compileGrant(string $kind, string $name, array $privileges, array $roles, bool $revoke, array $columns = [], string $arguments = ''): string
     {
         throw SchemaException::unsupportedOperation('a grant', static::DRIVER);
     }
 
     /**
-     * Compile GRANT or REVOKE of the use of a schema for a role.
+     * Compile ALTER DEFAULT PRIVILEGES: what roles get on things created in a schema later.
      *
+     * @param string $kind tables, sequences or functions
      * @param string $schema The schema
-     * @param string $role The role
-     * @param bool $revoke Whether the use is taken away instead of given
+     * @param list<string> $privileges The privileges, as the kind knows them
+     * @param list<string> $roles The roles; `public` is every role
+     * @param bool $revoke Whether the privileges are taken away instead of given
+     * @param string|null $creator The role whose future creations this is about; the current role when null
      *
-     * @throws SchemaException When the driver is not taught grants.
+     * @throws SchemaException When the driver is not taught grants, or a privilege is unknown.
      */
-    public function compileGrantSchema(string $schema, string $role, bool $revoke): string
+    public function compileDefaultPrivileges(string $kind, string $schema, array $privileges, array $roles, bool $revoke, string|null $creator): string
     {
         throw SchemaException::unsupportedOperation('a grant', static::DRIVER);
     }

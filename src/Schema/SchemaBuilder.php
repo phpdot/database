@@ -146,57 +146,152 @@ final class SchemaBuilder
     }
 
     /**
-     * Let a role do the named things to a table.
+     * Let roles do the named things to a table, or only to some of its columns.
      *
      * @param string|list<string> $privileges select, insert, update, delete, truncate, references, trigger, or all
      * @param string $table The table
-     * @param string $role The role
+     * @param string|list<string> $role The role(s); `public` is every role
+     * @param list<string> $columns The only columns select, insert, update or references reach; every column when empty
      *
      * @throws SchemaException When the driver is not taught grants, or a privilege is unknown.
      */
-    public function grant(string|array $privileges, string $table, string $role): void
+    public function grant(string|array $privileges, string $table, string|array $role, array $columns = []): void
     {
-        $this->connection->statement($this->grammar->compileGrant(is_string($privileges) ? [$privileges] : $privileges, $table, $role, false));
+        $this->connection->statement($this->grammar->compileGrant('table', $table, (array) $privileges, (array) $role, false, $columns));
     }
 
     /**
-     * Take the named privileges on a table away from a role.
+     * Take the named privileges on a table, or on some of its columns, away from roles.
      *
      * @param string|list<string> $privileges select, insert, update, delete, truncate, references, trigger, or all
      * @param string $table The table
-     * @param string $role The role
+     * @param string|list<string> $role The role(s); `public` is every role
+     * @param list<string> $columns The only columns the privileges are taken from; the table's own grant when empty
      *
      * @throws SchemaException When the driver is not taught grants, or a privilege is unknown.
      */
-    public function revoke(string|array $privileges, string $table, string $role): void
+    public function revoke(string|array $privileges, string $table, string|array $role, array $columns = []): void
     {
-        $this->connection->statement($this->grammar->compileGrant(is_string($privileges) ? [$privileges] : $privileges, $table, $role, true));
+        $this->connection->statement($this->grammar->compileGrant('table', $table, (array) $privileges, (array) $role, true, $columns));
     }
 
     /**
-     * Let a role reach what is inside a schema; without it no grant on a table there counts.
+     * Let roles reach what is inside a schema (usage; without it no grant on a table there
+     * counts), or create things in it (create).
      *
      * @param string $schema The schema
-     * @param string $role The role
+     * @param string|list<string> $role The role(s); `public` is every role
+     * @param string|list<string> $privileges usage, create, or all
      *
-     * @throws SchemaException When the driver is not taught grants.
+     * @throws SchemaException When the driver is not taught grants, or a privilege is unknown.
      */
-    public function grantSchema(string $schema, string $role): void
+    public function grantSchema(string $schema, string|array $role, string|array $privileges = 'usage'): void
     {
-        $this->connection->statement($this->grammar->compileGrantSchema($schema, $role, false));
+        $this->connection->statement($this->grammar->compileGrant('schema', $schema, (array) $privileges, (array) $role, false));
     }
 
     /**
-     * Take the use of a schema away from a role.
+     * Take privileges on a schema away from roles.
      *
      * @param string $schema The schema
-     * @param string $role The role
+     * @param string|list<string> $role The role(s); `public` is every role
+     * @param string|list<string> $privileges usage, create, or all
+     *
+     * @throws SchemaException When the driver is not taught grants, or a privilege is unknown.
+     */
+    public function revokeSchema(string $schema, string|array $role, string|array $privileges = 'usage'): void
+    {
+        $this->connection->statement($this->grammar->compileGrant('schema', $schema, (array) $privileges, (array) $role, true));
+    }
+
+    /**
+     * Let roles use a sequence: usage is what an insert into a serial column needs.
+     *
+     * @param string|list<string> $privileges usage, select, update, or all
+     * @param string $sequence The sequence, qualified or not
+     * @param string|list<string> $role The role(s); `public` is every role
+     *
+     * @throws SchemaException When the driver is not taught grants, or a privilege is unknown.
+     */
+    public function grantSequence(string|array $privileges, string $sequence, string|array $role): void
+    {
+        $this->connection->statement($this->grammar->compileGrant('sequence', $sequence, (array) $privileges, (array) $role, false));
+    }
+
+    /**
+     * Take privileges on a sequence away from roles.
+     *
+     * @param string|list<string> $privileges usage, select, update, or all
+     * @param string $sequence The sequence, qualified or not
+     * @param string|list<string> $role The role(s); `public` is every role
+     *
+     * @throws SchemaException When the driver is not taught grants, or a privilege is unknown.
+     */
+    public function revokeSequence(string|array $privileges, string $sequence, string|array $role): void
+    {
+        $this->connection->statement($this->grammar->compileGrant('sequence', $sequence, (array) $privileges, (array) $role, true));
+    }
+
+    /**
+     * Let roles execute a function.
+     *
+     * @param string $function The function name, qualified or not
+     * @param string $arguments The argument list it was created with
+     * @param string|list<string> $role The role(s); `public` is every role
      *
      * @throws SchemaException When the driver is not taught grants.
      */
-    public function revokeSchema(string $schema, string $role): void
+    public function grantFunction(string $function, string $arguments, string|array $role): void
     {
-        $this->connection->statement($this->grammar->compileGrantSchema($schema, $role, true));
+        $this->connection->statement($this->grammar->compileGrant('function', $function, ['execute'], (array) $role, false, [], $arguments));
+    }
+
+    /**
+     * Stop roles executing a function. A new function can be executed by every role until
+     * that is taken from `public`.
+     *
+     * @param string $function The function name, qualified or not
+     * @param string $arguments The argument list it was created with
+     * @param string|list<string> $role The role(s); `public` is every role
+     *
+     * @throws SchemaException When the driver is not taught grants.
+     */
+    public function revokeFunction(string $function, string $arguments, string|array $role): void
+    {
+        $this->connection->statement($this->grammar->compileGrant('function', $function, ['execute'], (array) $role, true, [], $arguments));
+    }
+
+    /**
+     * Say what roles get on things created in a schema from now on (ALTER DEFAULT PRIVILEGES).
+     * It reaches only what $creator creates later, never what exists.
+     *
+     * @param string|list<string> $privileges The privileges, as the kind knows them
+     * @param string $on tables, sequences or functions
+     * @param string $schema The schema
+     * @param string|list<string> $role The role(s); `public` is every role
+     * @param string|null $creator The role whose future creations this is about; the current role when null
+     *
+     * @throws SchemaException When the driver is not taught grants, or a privilege is unknown.
+     */
+    public function grantByDefault(string|array $privileges, string $on, string $schema, string|array $role, string|null $creator = null): void
+    {
+        $this->connection->statement($this->grammar->compileDefaultPrivileges($on, $schema, (array) $privileges, (array) $role, false, $creator));
+    }
+
+    /**
+     * Take back what grantByDefault() gave.
+     *
+     * @param string|list<string> $privileges The privileges, as the kind knows them
+     * @param string $on tables, sequences or functions
+     * @param string $schema The schema
+     * @param string|list<string> $role The role(s); `public` is every role
+     * @param string|null $creator The role whose future creations this is about; the current role when null
+     *
+     * @throws SchemaException When the driver is not taught grants, or a privilege is unknown.
+     */
+    public function revokeByDefault(string|array $privileges, string $on, string $schema, string|array $role, string|null $creator = null): void
+    {
+        $this->connection->statement($this->grammar->compileDefaultPrivileges($on, $schema, (array) $privileges, (array) $role, true, $creator));
     }
 
     /**

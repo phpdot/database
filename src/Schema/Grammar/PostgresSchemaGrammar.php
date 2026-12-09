@@ -26,6 +26,16 @@ final class PostgresSchemaGrammar extends SchemaGrammar
     protected const string DRIVER = 'pgsql';
 
     /**
+     * @var array<string, list<string>>
+     */
+    private const array PRIVILEGES = [
+        'table' => ['ALL', 'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'],
+        'sequence' => ['ALL', 'USAGE', 'SELECT', 'UPDATE'],
+        'function' => ['ALL', 'EXECUTE'],
+        'schema' => ['ALL', 'USAGE', 'CREATE'],
+    ];
+
+    /**
      * Wrap a column name in double quotes (PostgreSQL quoting).
      *
      * @param string $column The column name
@@ -122,24 +132,82 @@ final class PostgresSchemaGrammar extends SchemaGrammar
     /**
      * @inheritDoc
      */
-    public function compileGrant(array $privileges, string $table, string $role, bool $revoke): string
+    public function compileGrant(string $kind, string $name, array $privileges, array $roles, bool $revoke, array $columns = [], string $arguments = ''): string
     {
-        $privileges = array_map(strtoupper(...), $privileges);
+        $privileges = $this->privileges($kind, $privileges, 'A grant on ' . $name);
 
-        if ($privileges === [] || array_diff($privileges, ['ALL', 'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) !== []) {
-            throw SchemaException::incomplete('A grant on ' . $table, 'its privileges are select, insert, update, delete, truncate, references, trigger or all');
+        if ($columns !== []) {
+            if ($kind !== 'table' || array_diff($privileges, ['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) !== []) {
+                throw SchemaException::incomplete('A grant on ' . $name, 'only select, insert, update and references on a table reach named columns');
+            }
+
+            $reach = ' (' . implode(', ', array_map(fn(string $column): string => $this->wrapColumn($column), $columns)) . ')';
+            $privileges = array_map(static fn(string $privilege): string => $privilege . $reach, $privileges);
         }
 
-        return ($revoke ? 'REVOKE ' : 'GRANT ') . implode(', ', $privileges) . ' ON TABLE ' . $this->wrapTable($table)
-            . ($revoke ? ' FROM ' : ' TO ') . $this->wrapColumn($role);
+        $on = match ($kind) {
+            'table' => 'TABLE ' . $this->wrapTable($name),
+            'sequence' => 'SEQUENCE ' . $this->wrapTable($name),
+            'function' => 'FUNCTION ' . $this->wrapQualified($name) . '(' . $arguments . ')',
+            default => 'SCHEMA ' . $this->wrapColumn($name),
+        };
+
+        return ($revoke ? 'REVOKE ' : 'GRANT ') . implode(', ', $privileges) . ' ON ' . $on . ($revoke ? ' FROM ' : ' TO ') . $this->roles($roles, 'A grant on ' . $name);
     }
 
     /**
      * @inheritDoc
      */
-    public function compileGrantSchema(string $schema, string $role, bool $revoke): string
+    public function compileDefaultPrivileges(string $kind, string $schema, array $privileges, array $roles, bool $revoke, string|null $creator): string
     {
-        return ($revoke ? 'REVOKE' : 'GRANT') . ' USAGE ON SCHEMA ' . $this->wrapColumn($schema) . ($revoke ? ' FROM ' : ' TO ') . $this->wrapColumn($role);
+        $what = 'Default privileges in ' . $schema;
+        $one = ['tables' => 'table', 'sequences' => 'sequence', 'functions' => 'function'][$kind] ?? null;
+
+        if ($one === null) {
+            throw SchemaException::incomplete($what, 'they are on tables, sequences or functions');
+        }
+
+        return 'ALTER DEFAULT PRIVILEGES' . ($creator === null ? '' : ' FOR ROLE ' . $this->wrapColumn($creator)) . ' IN SCHEMA ' . $this->wrapColumn($schema)
+            . ($revoke ? ' REVOKE ' : ' GRANT ') . implode(', ', $this->privileges($one, $privileges, $what)) . ' ON ' . strtoupper($kind)
+            . ($revoke ? ' FROM ' : ' TO ') . $this->roles($roles, $what);
+    }
+
+    /**
+     * @param list<string> $privileges
+     *
+     * @throws SchemaException When the kind is unknown, or a privilege is not one of the kind's.
+     *
+     * @return list<string>
+     */
+    private function privileges(string $kind, array $privileges, string $what): array
+    {
+        $known = self::PRIVILEGES[$kind] ?? null;
+
+        if ($known === null) {
+            throw SchemaException::incomplete($what, 'it is on a table, a sequence, a function or a schema');
+        }
+
+        $privileges = array_map(strtoupper(...), $privileges);
+
+        if ($privileges === [] || array_diff($privileges, $known) !== []) {
+            throw SchemaException::incomplete($what, 'its privileges are ' . strtolower(implode(', ', $known)));
+        }
+
+        return $privileges;
+    }
+
+    /**
+     * @param list<string> $roles
+     *
+     * @throws SchemaException When no role is named.
+     */
+    private function roles(array $roles, string $what): string
+    {
+        if ($roles === []) {
+            throw SchemaException::incomplete($what, 'name a role');
+        }
+
+        return implode(', ', array_map(fn(string $role): string => strtolower($role) === 'public' ? 'PUBLIC' : $this->wrapColumn($role), $roles));
     }
 
     /**
@@ -160,7 +228,7 @@ final class PostgresSchemaGrammar extends SchemaGrammar
         }
 
         return 'CREATE POLICY ' . $this->wrapColumn($policy->getName()) . ' ON ' . $wrappedTable . ' FOR ' . $policy->getVerb()
-            . ($policy->getRoles() === [] ? '' : ' TO ' . implode(', ', array_map(fn(string $role): string => $this->wrapColumn($role), $policy->getRoles())))
+            . ($policy->getRoles() === [] ? '' : ' TO ' . $this->roles($policy->getRoles(), 'Policy ' . $policy->getName()))
             . ($policy->getUsing() === '' ? '' : ' USING (' . $policy->getUsing() . ')')
             . ($policy->getCheck() === '' ? '' : ' WITH CHECK (' . $policy->getCheck() . ')');
     }
