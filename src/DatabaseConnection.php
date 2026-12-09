@@ -966,7 +966,8 @@ final class DatabaseConnection
             $this->readDbal->getNativeConnection();
             $this->readConnected = true;
         } catch (DbalException $e) {
-            $this->logger->warning('Read replica connection failed, falling back to primary', [
+            $this->logger->warning('replica.unreachable', [
+                'outcome' => 'primary_used',
                 'host' => $params['host'] ?? '',
                 'error' => $e->getMessage(),
             ]);
@@ -1183,14 +1184,14 @@ final class DatabaseConnection
             }
         }
 
-        $this->logger->debug('Query executed', [
+        $this->logger->debug('query.executed', [
             'query' => $sql,
             'bindings' => $bindings,
             'time_ms' => $timeMs,
         ]);
 
         if ($timeMs > $this->config->options()->slowQueryThreshold) {
-            $this->logger->warning('Slow query detected', [
+            $this->logger->warning('query.slow', [
                 'query' => $sql,
                 'time_ms' => $timeMs,
             ]);
