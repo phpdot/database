@@ -16,7 +16,7 @@ namespace PHPdot\Database\Schema;
 
 use Closure;
 use PHPdot\Database\DatabaseConnection;
-use PHPdot\Database\Exception\QueryException;
+use PHPdot\Database\Exception\SchemaException;
 use PHPdot\Database\Schema\Grammar\SchemaGrammar;
 
 final class SchemaBuilder
@@ -37,7 +37,7 @@ final class SchemaBuilder
      *
      * @param string $schema The schema name
      *
-     * @throws QueryException When the driver has no schemas.
+     * @throws SchemaException When the driver has no schemas.
      */
     public function createSchema(string $schema): void
     {
@@ -50,7 +50,7 @@ final class SchemaBuilder
      * @param string $schema The schema name
      * @param bool $cascade Whether its tables and everything else in it are dropped too
      *
-     * @throws QueryException When the driver has no schemas.
+     * @throws SchemaException When the driver has no schemas.
      */
     public function dropSchema(string $schema, bool $cascade = false): void
     {
@@ -63,7 +63,7 @@ final class SchemaBuilder
      * @param string $schema The schema name
      * @param bool $cascade Whether its tables and everything else in it are dropped too
      *
-     * @throws QueryException When the driver has no schemas.
+     * @throws SchemaException When the driver has no schemas.
      */
     public function dropSchemaIfExists(string $schema, bool $cascade = false): void
     {
@@ -75,12 +75,12 @@ final class SchemaBuilder
      *
      * @param string $schema The schema name
      *
-     * @throws QueryException When the driver has no schemas.
+     * @throws SchemaException When the driver has no schemas.
      */
     public function hasSchema(string $schema): bool
     {
         if ($this->connection->getDriverName() !== 'pgsql') {
-            throw QueryException::unsupported('a schema', $this->connection->getDriverName());
+            throw SchemaException::unsupportedOperation('a schema', $this->connection->getDriverName());
         }
 
         return $this->connection->selectOne('SELECT nspname FROM pg_namespace WHERE nspname = ?', [$schema]) !== null;

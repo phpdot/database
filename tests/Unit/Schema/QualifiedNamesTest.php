@@ -11,7 +11,7 @@ declare(strict_types=1);
 
 namespace PHPdot\Database\Tests\Unit\Schema;
 
-use PHPdot\Database\Exception\QueryException;
+use PHPdot\Database\Exception\SchemaException;
 use PHPdot\Database\Query\Grammar\PostgresGrammar;
 use PHPdot\Database\Schema\Grammar\MySqlSchemaGrammar;
 use PHPdot\Database\Schema\Grammar\PostgresSchemaGrammar;
@@ -47,8 +47,8 @@ final class QualifiedNamesTest extends TestCase
                 try {
                     $compile();
                     self::fail($driver . ' pretended to have schemas');
-                } catch (QueryException $refused) {
-                    self::assertSame('A schema is not supported by the ' . $driver . ' driver.', $refused->getMessage());
+                } catch (SchemaException $refused) {
+                    self::assertSame('Operation "a schema" is not supported by the "' . $driver . '" driver', $refused->getMessage());
                 }
             }
         }

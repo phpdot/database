@@ -13,7 +13,7 @@ declare(strict_types=1);
 namespace PHPdot\Database\Tests\Unit\Schema;
 
 use Closure;
-use PHPdot\Database\Exception\QueryException;
+use PHPdot\Database\Exception\SchemaException;
 use PHPdot\Database\Schema\Blueprint;
 use PHPdot\Database\Schema\Grammar\MySqlSchemaGrammar;
 use PHPdot\Database\Schema\Grammar\SchemaGrammar;
@@ -40,8 +40,8 @@ final class PostgresOnlyFeaturesTest extends TestCase
                 try {
                     self::compile($grammar, $blueprint, $path);
                     self::fail(sprintf('%s skipped %s on %s in silence', $driver, $feature, $path));
-                } catch (QueryException $refused) {
-                    self::assertSame(sprintf('%s is not supported by the %s driver.', ucfirst($feature), $driver), $refused->getMessage());
+                } catch (SchemaException $refused) {
+                    self::assertSame(sprintf('Operation "%s" is not supported by the "%s" driver', $feature, $driver), $refused->getMessage());
                 }
             }
         }

@@ -14,7 +14,7 @@ declare(strict_types=1);
 
 namespace PHPdot\Database\Schema\Grammar;
 
-use PHPdot\Database\Exception\QueryException;
+use PHPdot\Database\Exception\SchemaException;
 use PHPdot\Database\Query\Expression;
 use PHPdot\Database\Schema\Blueprint;
 use PHPdot\Database\Schema\ColumnDefinition;
@@ -152,13 +152,13 @@ abstract class SchemaGrammar
      *
      * @param Blueprint $blueprint The table blueprint
      *
-     * @throws QueryException When the blueprint asks for it.
+     * @throws SchemaException When the blueprint asks for it.
      */
     protected function refuseWhatOnlyPostgresDoes(Blueprint $blueprint): void
     {
         foreach ($blueprint->getCommands() as $command) {
             if (isset(self::POSTGRES_ONLY[$command['type']])) {
-                throw QueryException::unsupported(self::POSTGRES_ONLY[$command['type']], static::DRIVER);
+                throw SchemaException::unsupportedOperation(self::POSTGRES_ONLY[$command['type']], static::DRIVER);
             }
         }
     }
@@ -192,11 +192,11 @@ abstract class SchemaGrammar
      *
      * @param string $schema The schema name
      *
-     * @throws QueryException When the driver has no schemas.
+     * @throws SchemaException When the driver has no schemas.
      */
     public function compileCreateSchema(string $schema): string
     {
-        throw QueryException::unsupported('a schema', static::DRIVER);
+        throw SchemaException::unsupportedOperation('a schema', static::DRIVER);
     }
 
     /**
@@ -206,11 +206,11 @@ abstract class SchemaGrammar
      * @param bool $ifExists Whether a missing schema is fine
      * @param bool $cascade Whether everything inside goes with it
      *
-     * @throws QueryException When the driver has no schemas.
+     * @throws SchemaException When the driver has no schemas.
      */
     public function compileDropSchema(string $schema, bool $ifExists, bool $cascade): string
     {
-        throw QueryException::unsupported('a schema', static::DRIVER);
+        throw SchemaException::unsupportedOperation('a schema', static::DRIVER);
     }
 
     /**
@@ -406,18 +406,18 @@ abstract class SchemaGrammar
      * @param string $table The unprefixed table name
      * @param list<string> $columns The indexed columns
      *
-     * @throws QueryException When the index asks for what the driver cannot do.
+     * @throws SchemaException When the index asks for what the driver cannot do.
      *
      * @return list<string>
      */
     protected function compileIndexComment(IndexDefinition $index, string $table, array $columns): array
     {
         if ($index->getPredicate() !== '') {
-            throw QueryException::unsupported('a partial index', static::DRIVER);
+            throw SchemaException::unsupportedOperation('a partial index', static::DRIVER);
         }
 
         if ($index->getComment() !== '') {
-            throw QueryException::unsupported('an index comment', static::DRIVER);
+            throw SchemaException::unsupportedOperation('an index comment', static::DRIVER);
         }
 
         return [];
