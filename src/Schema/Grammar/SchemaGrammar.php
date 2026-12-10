@@ -237,7 +237,7 @@ abstract class SchemaGrammar
     /**
      * Compile GRANT or REVOKE of privileges on one thing for roles.
      *
-     * @param string $kind table, sequence, function or schema
+     * @param string $kind table, tables (every table of the schema $name), sequence, function or schema
      * @param string $name What the privileges are on, qualified or not
      * @param list<string> $privileges The privileges, as the kind knows them
      * @param list<string> $roles The roles; `public` is every role

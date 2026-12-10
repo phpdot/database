@@ -226,6 +226,35 @@ final class SchemaBuilder
     }
 
     /**
+     * Let roles do the named things to every table a schema holds now. Tables created later
+     * are not reached: grantByDefault() is for those.
+     *
+     * @param string|list<string> $privileges select, insert, update, delete, truncate, references, trigger, or all
+     * @param string $schema The schema
+     * @param string|list<string> $role The role(s); `public` is every role
+     *
+     * @throws SchemaException When the driver is not taught grants, or a privilege is unknown.
+     */
+    public function grantOnAllTables(string|array $privileges, string $schema, string|array $role): void
+    {
+        $this->connection->statement($this->grammar->compileGrant('tables', $schema, (array) $privileges, (array) $role, false));
+    }
+
+    /**
+     * Take the named privileges on every table a schema holds now away from roles.
+     *
+     * @param string|list<string> $privileges select, insert, update, delete, truncate, references, trigger, or all
+     * @param string $schema The schema
+     * @param string|list<string> $role The role(s); `public` is every role
+     *
+     * @throws SchemaException When the driver is not taught grants, or a privilege is unknown.
+     */
+    public function revokeOnAllTables(string|array $privileges, string $schema, string|array $role): void
+    {
+        $this->connection->statement($this->grammar->compileGrant('tables', $schema, (array) $privileges, (array) $role, true));
+    }
+
+    /**
      * Let roles reach what is inside a schema (usage; without it no grant on a table there
      * counts), or create things in it (create).
      *

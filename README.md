@@ -210,10 +210,12 @@ $schema->grant(['select', 'insert', 'update'], 'notes.notes', 'app');
 | Row-level security | `enableRowSecurity()`, `disableRowSecurity()`, `forceRowSecurity()`, `policy($name)->for()->to()->using()->withCheck()`, `dropPolicy($name)` |
 | Grants on a table | `grant($privileges, $table, $role)`, `revoke()`; `columns: ['title', 'color']` reaches only those columns |
 | Grants on the rest | `grantSchema($schema, $role, 'usage')` (or `create`), `grantSequence('usage', $sequence, $role)`, `grantFunction($name, $arguments, $role)`, each with its `revoke…()` |
+| Grants on every table | `grantOnAllTables($privileges, $schema, $role)`, `revokeOnAllTables()`: the tables the schema holds now |
 | Default privileges | `grantByDefault('select', 'tables', $schema, $role, creator: null)`, `revokeByDefault()`: what is created later, never what exists |
 | Range partitions | `$table->partitionByRange('created_at')` when creating, then `createPartition($name, $of, $from, $to)`; `drop($name)` removes one |
 | Hash partitions | `$table->partitionByHash('workspace_id')` when creating, then `createHashPartitions($of, 256)` (`…_p000` to `…_p255`) or `createHashPartition($name, $of, $modulus, $remainder)` |
 | Change feed | `$table->replicaIdentity()` (`full`; also `default`, `nothing`): a streamed table gives the feed the whole old row |
+| Comments | `$table->comment($text)` on the table, `->comment($text)` on a column or an index |
 
 A grant names one role or a list of them; `public` is every role. A new function can be executed by
 everybody until `revokeFunction($name, $arguments, 'public')`. A `securityDefiner` function runs with

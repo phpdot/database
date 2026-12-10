@@ -699,6 +699,51 @@ final class SchemaFeaturesTest extends PostgreSqlTestCase
         self::assertSame([true, false, true], [$can('shelf_reader', 'USAGE'), $can('shelf_reader', 'CREATE'), $can('shelf_writer', 'CREATE')]);
     }
 
+    #[Test]
+    public function aGrantOnEveryTableOfASchemaReachesTheTablesItHoldsNow(): void
+    {
+        $schema = $this->db->schema();
+        $make = static function (Blueprint $table): void {
+            $table->id();
+        };
+        $schema->create('shelf.books', $make);
+        $schema->create('shelf.authors', $make);
+        $schema->grantOnAllTables(['select', 'update'], 'shelf', 'shelf_reader');
+        $schema->create('shelf.later', $make);
+
+        self::assertSame(['authors SELECT', 'authors UPDATE', 'books SELECT', 'books UPDATE'], $this->tablePrivileges());
+
+        $schema->revokeOnAllTables('update', 'shelf', 'shelf_reader');
+        self::assertSame(['authors SELECT', 'books SELECT'], $this->tablePrivileges());
+
+        $schema->revokeOnAllTables('all', 'shelf', 'shelf_reader');
+        self::assertSame([], $this->tablePrivileges());
+    }
+
+    #[Test]
+    public function aTableAndItsColumnsKeepTheirComments(): void
+    {
+        $schema = $this->db->schema();
+        $schema->create('shelf.books', static function (Blueprint $table): void {
+            $table->id();
+            $table->string('title')->comment("the book's title");
+            $table->comment('what the shelf holds');
+        });
+        $schema->table('shelf.books', static function (Blueprint $table): void {
+            $table->string('color')->nullable()->comment('its spine');
+        });
+        $comment = fn(int $column): mixed => $this->db->selectOne("SELECT col_description('shelf.books'::regclass, ?) AS said", [$column])['said'] ?? null;
+
+        self::assertSame('what the shelf holds', $this->db->selectOne("SELECT obj_description('shelf.books'::regclass, 'pg_class') AS said")['said'] ?? null);
+        self::assertSame([null, "the book's title", 'its spine'], [$comment(1), $comment(2), $comment(3)]);
+
+        $schema->table('shelf.books', static function (Blueprint $table): void {
+            $table->comment('what the shelf holds today');
+        });
+
+        self::assertSame('what the shelf holds today', $this->db->selectOne("SELECT obj_description('shelf.books'::regclass, 'pg_class') AS said")['said'] ?? null);
+    }
+
     /**
      * @return list<string>
      */

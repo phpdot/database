@@ -30,6 +30,7 @@ final class PostgresSchemaGrammar extends SchemaGrammar
      */
     private const array PRIVILEGES = [
         'table' => ['ALL', 'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'],
+        'tables' => ['ALL', 'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'],
         'sequence' => ['ALL', 'USAGE', 'SELECT', 'UPDATE'],
         'function' => ['ALL', 'EXECUTE'],
         'schema' => ['ALL', 'USAGE', 'CREATE'],
@@ -72,10 +73,36 @@ final class PostgresSchemaGrammar extends SchemaGrammar
      */
     public function compileAfterCreate(Blueprint $blueprint): array
     {
-        $statements = [];
+        $statements = $this->compileComments($blueprint);
 
         foreach ($blueprint->getCommands() as $command) {
             array_push($statements, ...$this->compileCommand($command, $blueprint->getTable()));
+        }
+
+        return $statements;
+    }
+
+    /**
+     * The COMMENT ON statements for the table's comment and its columns' comments.
+     *
+     * @return list<string>
+     */
+    private function compileComments(Blueprint $blueprint): array
+    {
+        $table = $this->wrapTable($blueprint->getTable());
+        $statements = [];
+
+        if ($blueprint->getTableComment() !== '') {
+            $statements[] = 'COMMENT ON TABLE ' . $table . ' IS ' . $this->quoteString($blueprint->getTableComment());
+        }
+
+        foreach ($blueprint->getColumns() as $column) {
+            $name = $column->getAttribute('name');
+            $comment = $column->getAttribute('comment');
+
+            if (is_string($name) && is_string($comment) && $comment !== '') {
+                $statements[] = 'COMMENT ON COLUMN ' . $table . '.' . $this->wrapColumn($name) . ' IS ' . $this->quoteString($comment);
+            }
         }
 
         return $statements;
@@ -174,6 +201,7 @@ final class PostgresSchemaGrammar extends SchemaGrammar
 
         $on = match ($kind) {
             'table' => 'TABLE ' . $this->wrapTable($name),
+            'tables' => 'ALL TABLES IN SCHEMA ' . $this->wrapColumn($name),
             'sequence' => 'SEQUENCE ' . $this->wrapTable($name),
             'function' => 'FUNCTION ' . $this->wrapQualified($name) . '(' . $arguments . ')',
             default => 'SCHEMA ' . $this->wrapColumn($name),
@@ -211,7 +239,7 @@ final class PostgresSchemaGrammar extends SchemaGrammar
         $known = self::PRIVILEGES[$kind] ?? null;
 
         if ($known === null) {
-            throw SchemaException::incomplete($what, 'it is on a table, a sequence, a function or a schema');
+            throw SchemaException::incomplete($what, 'it is on a table, every table of a schema, a sequence, a function or a schema');
         }
 
         $privileges = array_map(strtoupper(...), $privileges);
@@ -507,6 +535,8 @@ final class PostgresSchemaGrammar extends SchemaGrammar
         foreach ($blueprint->getForeignKeys() as $foreignKey) {
             $statements[] = 'ALTER TABLE ' . $table . ' ADD ' . $this->compileForeignKey($foreignKey, $blueprint->getTable());
         }
+
+        array_push($statements, ...$this->compileComments($blueprint));
 
         foreach ($blueprint->getCommands() as $command) {
             $compiled = $this->compileCommand($command, $blueprint->getTable());
