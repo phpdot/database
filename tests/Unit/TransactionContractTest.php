@@ -34,18 +34,18 @@ final class TransactionContractTest extends TestCase
             return 'done';
         });
 
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('the event could not be recorded');
+
         try {
             $unit($connection)->transaction(static function () use ($connection): never {
                 $connection->insert('INSERT INTO notes (title) VALUES (?)', ['lost']);
 
                 throw new RuntimeException('the event could not be recorded');
             });
-            self::fail('the failure was swallowed');
-        } catch (RuntimeException $failure) {
-            self::assertSame('the event could not be recorded', $failure->getMessage());
+        } finally {
+            self::assertSame('done', $kept);
+            self::assertSame(['kept'], $connection->select('SELECT title FROM notes')->column('title'));
         }
-
-        self::assertSame('done', $kept);
-        self::assertSame(['kept'], $connection->select('SELECT title FROM notes')->column('title'));
     }
 }

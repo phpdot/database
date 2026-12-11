@@ -8,6 +8,7 @@ use PHPdot\Contracts\Pagination\CursorPaginator;
 use PHPdot\Contracts\Pagination\Paginator;
 use PHPdot\Database\Exception\InvalidCursorException;
 use PHPdot\Database\Exception\QueryException;
+use PHPdot\Database\Query\Builder;
 use PHPdot\Database\Query\Expression;
 use PHPdot\Database\Result\ResultSet;
 use PHPUnit\Framework\Attributes\Test;
@@ -240,7 +241,7 @@ final class QueryBuilderTest extends SqliteTestCase
 
         $result = $this->db->table('users')
             ->where('active', 1)
-            ->where(function ($query): void {
+            ->where(function (Builder $query): void {
                 $query->where('age', '>', 28)
                     ->orWhere('name', 'Eve');
             })
@@ -620,6 +621,7 @@ final class QueryBuilderTest extends SqliteTestCase
         for ($p = 1; $p <= 10; $p++) {
             $page = $this->db->table('users')->orderBy('id')->simplePaginate($p, 2);
             foreach ($page->items as $row) {
+                self::assertIsNumeric($row['id']);
                 $seen[] = (int) $row['id'];
             }
             if (!$page->has_more) {

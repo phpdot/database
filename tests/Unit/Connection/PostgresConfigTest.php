@@ -25,9 +25,9 @@ final class PostgresConfigTest extends TestCase
         $config = PostgresConfig::fromArray('reports', ['driver' => 'pgsql', 'database' => 'app']);
         $params = $config->dbalParams();
 
-        self::assertSame('pdo_pgsql', $params['driver']);
-        self::assertSame(5432, $params['port']);
-        self::assertSame('utf8', $params['charset']);
+        self::assertSame('pdo_pgsql', $params['driver'] ?? null);
+        self::assertSame(5432, $params['port'] ?? null);
+        self::assertSame('utf8', $params['charset'] ?? null);
     }
 
     #[Test]
@@ -39,7 +39,7 @@ final class PostgresConfigTest extends TestCase
             'charset' => 'utf8mb4',
         ]);
 
-        self::assertSame('utf8', $config->dbalParams()['charset']);
+        self::assertSame('utf8', $config->dbalParams()['charset'] ?? null);
     }
 
     #[Test]

@@ -15,7 +15,7 @@ abstract class SqliteTestCase extends TestCase
     protected function setUp(): void
     {
         if (!extension_loaded('pdo_sqlite')) {
-            $this->markTestSkipped('ext-pdo_sqlite is not available.');
+            self::markTestSkipped('ext-pdo_sqlite is not available.');
         }
 
         $this->db = new DatabaseConnection(new SqliteConfig(database: ':memory:'));

@@ -74,11 +74,32 @@ final class MigratorTest extends TestCase
     {
         $result = $this->migrator->pretend($this->migrationsPath);
 
-        foreach ($result as $entry) {
-            foreach ($entry['queries'] as $query) {
-                self::assertIsString($query);
-            }
-        }
+        self::assertSame([
+            [
+                'migration' => '2026_04_03_000001_create_test_table',
+                'queries' => [
+                    implode("\n", [
+                        'CREATE TABLE "test_migration_table" (',
+                        '    "id" INTEGER PRIMARY KEY AUTOINCREMENT,',
+                        '    "name" VARCHAR(255) NOT NULL,',
+                        '    "created_at" TEXT NULL DEFAULT CURRENT_TIMESTAMP,',
+                        '    "updated_at" TEXT NULL DEFAULT CURRENT_TIMESTAMP',
+                        ')',
+                    ]),
+                ],
+            ],
+            [
+                'migration' => '2026_04_03_000002_create_test_tags_table',
+                'queries' => [
+                    implode("\n", [
+                        'CREATE TABLE "test_tags_table" (',
+                        '    "id" INTEGER PRIMARY KEY AUTOINCREMENT,',
+                        '    "label" VARCHAR(255) NOT NULL',
+                        ')',
+                    ]),
+                ],
+            ],
+        ], $result);
     }
 
 

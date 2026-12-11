@@ -25,10 +25,10 @@ final class MySqlConfigTest extends TestCase
         $config = MySqlConfig::fromArray('main', ['driver' => 'mysql', 'database' => 'app']);
         $params = $config->dbalParams();
 
-        self::assertSame('pdo_mysql', $params['driver']);
-        self::assertSame('app', $params['dbname']);
-        self::assertSame(3306, $params['port']);
-        self::assertSame('utf8mb4', $params['charset']);
+        self::assertSame('pdo_mysql', $params['driver'] ?? null);
+        self::assertSame('app', $params['dbname'] ?? null);
+        self::assertSame(3306, $params['port'] ?? null);
+        self::assertSame('utf8mb4', $params['charset'] ?? null);
     }
 
     #[Test]
@@ -43,8 +43,8 @@ final class MySqlConfigTest extends TestCase
         $params = $config->readReplicaParams();
 
         self::assertNotNull($params);
-        self::assertSame('replica-1', $params['host']);
-        self::assertSame('app', $params['dbname']);
+        self::assertSame('replica-1', $params['host'] ?? null);
+        self::assertSame('app', $params['dbname'] ?? null);
     }
 
     #[Test]

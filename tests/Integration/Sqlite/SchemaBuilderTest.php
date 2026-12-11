@@ -26,6 +26,7 @@ final class SchemaBuilderTest extends SqliteTestCase
 
         $row = $this->db->table('boxes')->first();
         self::assertIsArray($row);
+        self::assertIsNumeric($row['area']);
         self::assertSame(12, (int) $row['area']);
 
         self::assertTrue($this->db->schema()->hasColumn('boxes', 'area'));
@@ -276,6 +277,7 @@ final class SchemaBuilderTest extends SqliteTestCase
 
         $codes = $this->db->table('tokens')->pluck('code');
 
+        self::assertContainsOnlyString($codes);
         self::assertCount(2, array_unique($codes));
         self::assertMatchesRegularExpression('/^[0-9a-f]{8}$/', is_string($codes[0] ?? null) ? $codes[0] : '');
     }

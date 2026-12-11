@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PHPdot\Database\Tests\Integration\MySql;
 
 use PHPdot\Database\Exception\RecordNotFoundException;
+use PHPdot\Database\Query\Builder;
 use PHPdot\Database\Result\ResultSet;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
@@ -419,7 +420,7 @@ final class QueryBuilderTest extends MySqlTestCase
 
         $result = $this->db->table('users')
             ->where('active', 1)
-            ->where(function ($query): void {
+            ->where(function (Builder $query): void {
                 $query->where('age', '>', 28)
                     ->orWhere('name', 'Eve');
             })

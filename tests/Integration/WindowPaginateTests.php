@@ -143,7 +143,7 @@ trait WindowPaginateTests
         $refusal = function (string $cursor, string $way): string {
             try {
                 $this->windowDb()->table('window_rows')->where('active', 1)->orWhere('title', 'nobody')
-                    ->windowPaginate(...['perPage' => 2, 'sort' => 'rank', $way => $cursor]);
+                    ->windowPaginate(2, sort: 'rank', after: $way === 'after' ? $cursor : null, before: $way === 'before' ? $cursor : null);
             } catch (InvalidCursorException $refused) {
                 return $refused::class . '|' . $refused->getMessage() . '|' . $refused->getCode();
             }
@@ -394,7 +394,11 @@ trait WindowPaginateTests
      */
     private function ids(WindowPaginator $window): array
     {
-        return array_map(static fn(array $row): int => (int) $row['id'], $window->items);
+        return array_map(static function (array $row): int {
+            self::assertIsNumeric($row['id']);
+
+            return (int) $row['id'];
+        }, $window->items);
     }
 
     private function seedWindowRows(): void

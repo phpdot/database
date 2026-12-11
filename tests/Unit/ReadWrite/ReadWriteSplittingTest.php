@@ -114,7 +114,9 @@ final class ReadWriteSplittingTest extends TestCase
 
         $result = $conn->select('SELECT * FROM t WHERE id = ?', [1]);
         self::assertSame(1, $result->count());
-        self::assertSame('Alice', $result->first()['name']);
+        $row = $result->first();
+        self::assertNotNull($row);
+        self::assertSame('Alice', $row['name']);
 
         $conn->close();
     }
@@ -150,12 +152,16 @@ final class ReadWriteSplittingTest extends TestCase
         $conn->update('UPDATE t SET val = ? WHERE id = ?', ['c', 1]);
 
         $result = $conn->select('SELECT val FROM t WHERE id = ?', [1]);
-        self::assertSame('c', $result->first()['val']);
+        $row = $result->first();
+        self::assertNotNull($row);
+        self::assertSame('c', $row['val']);
 
         $conn->delete('DELETE FROM t WHERE id = ?', [2]);
 
         $result = $conn->select('SELECT COUNT(*) as cnt FROM t');
-        self::assertSame(1, (int) $result->value('cnt'));
+        $value = $result->value('cnt');
+        self::assertIsNumeric($value);
+        self::assertSame(1, (int) $value);
 
         $conn->close();
     }

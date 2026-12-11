@@ -27,14 +27,14 @@ final class ReadWriteTest extends MySqlTestCase
         parent::setUp();
 
         $this->rwDb = new DatabaseConnection(new MySqlConfig(
-            host: getenv('MYSQL_HOST') ?: '127.0.0.1',
-            port: (int) (getenv('MYSQL_PORT') ?: 3306),
+            host: self::env('MYSQL_HOST', '127.0.0.1'),
+            port: (int) self::env('MYSQL_PORT', '3306'),
             database: 'phpdot_test',
             username: 'root',
             password: 'root',
             options: new ConnectionOptions(
                 read: [
-                    ['host' => getenv('MYSQL_HOST') ?: '127.0.0.1', 'port' => (int) (getenv('MYSQL_PORT') ?: 3306)],
+                    ['host' => self::env('MYSQL_HOST', '127.0.0.1'), 'port' => (int) self::env('MYSQL_PORT', '3306')],
                 ],
                 sticky: true,
             ),
@@ -99,7 +99,9 @@ final class ReadWriteTest extends MySqlTestCase
 
         $this->rwDb->transaction(function (DatabaseConnection $conn): void {
             $result = $conn->select('SELECT COUNT(*) as cnt FROM users');
-            self::assertSame(5, (int) $result->value('cnt'));
+            $value = $result->value('cnt');
+            self::assertIsNumeric($value);
+            self::assertSame(5, (int) $value);
 
             $conn->insert(
                 'INSERT INTO users (name, email) VALUES (?, ?)',
@@ -107,7 +109,9 @@ final class ReadWriteTest extends MySqlTestCase
             );
 
             $result = $conn->select('SELECT COUNT(*) as cnt FROM users');
-            self::assertSame(6, (int) $result->value('cnt'));
+            $value = $result->value('cnt');
+            self::assertIsNumeric($value);
+            self::assertSame(6, (int) $value);
         });
     }
 
@@ -120,7 +124,11 @@ final class ReadWriteTest extends MySqlTestCase
         $this->rwDb->forceWriteConnection();
         $result = $this->rwDb->select('SELECT COUNT(*) as cnt FROM users');
 
-        self::assertSame(5, (int) $result->value('cnt'));
+        $value = $result->value('cnt');
+
+        self::assertIsNumeric($value);
+
+        self::assertSame(5, (int) $value);
     }
 
     #[Test]
@@ -158,12 +166,17 @@ final class ReadWriteTest extends MySqlTestCase
         $this->rwDb->update('UPDATE users SET age = ? WHERE name = ?', [31, 'Alice']);
 
         $result = $this->rwDb->select('SELECT age FROM users WHERE name = ?', ['Alice']);
-        self::assertSame(31, (int) $result->first()['age']);
+        $row = $result->first();
+        self::assertNotNull($row);
+        self::assertIsNumeric($row['age']);
+        self::assertSame(31, (int) $row['age']);
 
         $this->rwDb->delete('DELETE FROM users WHERE name = ?', ['Alice']);
 
         $result = $this->rwDb->select('SELECT COUNT(*) as cnt FROM users');
-        self::assertSame(0, (int) $result->value('cnt'));
+        $value = $result->value('cnt');
+        self::assertIsNumeric($value);
+        self::assertSame(0, (int) $value);
     }
 
     #[Test]

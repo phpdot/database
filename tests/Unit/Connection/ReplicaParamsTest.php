@@ -41,9 +41,9 @@ final class ReplicaParamsTest extends TestCase
         $params = $config->readReplicaParams();
 
         self::assertNotNull($params);
-        self::assertSame('replica-1', $params['host']);
-        self::assertSame('app', $params['dbname']);
-        self::assertSame(3306, $params['port']);
+        self::assertSame('replica-1', $params['host'] ?? null);
+        self::assertSame('app', $params['dbname'] ?? null);
+        self::assertSame(3306, $params['port'] ?? null);
     }
 
     #[Test]
@@ -58,7 +58,7 @@ final class ReplicaParamsTest extends TestCase
         $params = $config->readReplicaParams();
 
         self::assertNotNull($params);
-        self::assertSame('latin1', $params['charset']);
+        self::assertSame('latin1', $params['charset'] ?? null);
     }
 
     #[Test]
@@ -73,7 +73,7 @@ final class ReplicaParamsTest extends TestCase
         $params = $config->readReplicaParams();
 
         self::assertNotNull($params);
-        self::assertSame('latin1', $params['charset']);
+        self::assertSame('latin1', $params['charset'] ?? null);
     }
 
     #[Test]
@@ -88,9 +88,9 @@ final class ReplicaParamsTest extends TestCase
         $params = $config->readReplicaParams();
 
         self::assertNotNull($params);
-        self::assertSame('utf8', $params['charset']);
-        self::assertSame('replica-1', $params['host']);
-        self::assertSame('app', $params['dbname']);
+        self::assertSame('utf8', $params['charset'] ?? null);
+        self::assertSame('replica-1', $params['host'] ?? null);
+        self::assertSame('app', $params['dbname'] ?? null);
     }
 
     #[Test]

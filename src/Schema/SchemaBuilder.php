@@ -16,6 +16,7 @@ namespace PHPdot\Database\Schema;
 
 use Closure;
 use PHPdot\Database\DatabaseConnection;
+use PHPdot\Database\Exception\QueryException;
 use PHPdot\Database\Exception\SchemaException;
 use PHPdot\Database\Schema\Grammar\SchemaGrammar;
 
@@ -51,6 +52,7 @@ final class SchemaBuilder
      * @param bool $cascade Whether its tables and everything else in it are dropped too
      *
      * @throws SchemaException When the driver has no schemas.
+     * @throws QueryException When the schema is not empty and $cascade is false.
      */
     public function dropSchema(string $schema, bool $cascade = false): void
     {

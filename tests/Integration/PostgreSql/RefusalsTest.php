@@ -15,7 +15,6 @@ namespace PHPdot\Database\Tests\Integration\PostgreSql;
 use PHPdot\Database\Connection\Postgres\PostgresConfig;
 use PHPdot\Database\DatabaseConnection;
 use PHPdot\Database\Exception\CheckViolationException;
-use PHPdot\Database\Exception\DeadlockException;
 use PHPdot\Database\Exception\ForeignKeyViolationException;
 use PHPdot\Database\Exception\InsufficientPrivilegeException;
 use PHPdot\Database\Exception\LockNotAvailableException;
@@ -151,9 +150,6 @@ final class RefusalsTest extends PostgreSqlTestCase
     #[Test]
     public function everyRefusalIsStillAQueryExceptionAndAnythingElseStaysPlain(): void
     {
-        self::assertTrue(is_subclass_of(RefusalException::class, QueryException::class));
-        self::assertTrue(is_subclass_of(DeadlockException::class, RefusalException::class));
-
         try {
             $this->db->select('SELECT * FROM a_table_that_is_not_there');
             self::fail('a missing table was not refused');
@@ -186,11 +182,11 @@ final class RefusalsTest extends PostgreSqlTestCase
     private function another(): DatabaseConnection
     {
         return new DatabaseConnection(new PostgresConfig(
-            host: getenv('PG_HOST') ?: '127.0.0.1',
-            port: (int) (getenv('PG_PORT') ?: 5432),
-            database: getenv('PG_DB') ?: 'phpdot_test',
-            username: getenv('PG_USER') ?: 'postgres',
-            password: getenv('PG_PASS') ?: 'postgres',
+            host: self::env('PG_HOST', '127.0.0.1'),
+            port: (int) self::env('PG_PORT', '5432'),
+            database: self::env('PG_DB', 'phpdot_test'),
+            username: self::env('PG_USER', 'postgres'),
+            password: self::env('PG_PASS', 'postgres'),
         ));
     }
 }

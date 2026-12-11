@@ -17,11 +17,11 @@ abstract class MySqlTestCase extends TestCase
     protected function setUp(): void
     {
         $this->db = new DatabaseConnection(new MySqlConfig(
-            host: getenv('MYSQL_HOST') ?: '127.0.0.1',
-            port: (int) (getenv('MYSQL_PORT') ?: 3306),
-            database: getenv('MYSQL_DB') ?: 'phpdot_test',
-            username: getenv('MYSQL_USER') ?: 'root',
-            password: getenv('MYSQL_PASS') ?: 'root',
+            host: self::env('MYSQL_HOST', '127.0.0.1'),
+            port: (int) self::env('MYSQL_PORT', '3306'),
+            database: self::env('MYSQL_DB', 'phpdot_test'),
+            username: self::env('MYSQL_USER', 'root'),
+            password: self::env('MYSQL_PASS', 'root'),
         ));
 
         try {
@@ -48,7 +48,8 @@ abstract class MySqlTestCase extends TestCase
         $tables = $this->db->select("SHOW TABLES");
         foreach ($tables->all() as $row) {
             $values = array_values($row);
-            $tableName = (string) ($values[0] ?? '');
+            $tableName = $values[0] ?? '';
+            self::assertIsString($tableName);
             if ($tableName !== '') {
                 $this->db->unprepared("DROP TABLE IF EXISTS `{$tableName}`");
             }
@@ -109,6 +110,17 @@ abstract class MySqlTestCase extends TestCase
             ['user_id' => 2, 'title' => 'Bob Post', 'body' => 'Bob writes', 'published' => 0, 'views' => 10],
             ['user_id' => 3, 'title' => 'Draft', 'body' => 'Work in progress', 'published' => 0, 'views' => 0],
         ]);
+    }
+
+    protected static function env(string $name, string $default): string
+    {
+        $value = getenv($name);
+
+        if ($value === false || $value === '') {
+            return $default;
+        }
+
+        return $value;
     }
 
     /**

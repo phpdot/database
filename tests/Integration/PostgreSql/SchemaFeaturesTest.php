@@ -150,7 +150,9 @@ final class SchemaFeaturesTest extends PostgreSqlTestCase
         $rows = $this->db->select('SELECT id, title, batch, modified_at FROM shelf.books ORDER BY id')->all();
 
         self::assertSame(['first', 'untitled'], array_column($rows, 'title'));
-        self::assertCount(2, array_unique(array_column($rows, 'id')), 'each row got its own id');
+        $ids = array_column($rows, 'id');
+        self::assertContainsOnlyString($ids);
+        self::assertCount(2, array_unique($ids), 'each row got its own id');
 
         foreach ($rows as $row) {
             self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-/', is_string($row['id']) ? $row['id'] : '');
@@ -252,7 +254,7 @@ final class SchemaFeaturesTest extends PostgreSqlTestCase
             self::assertSame(1, $this->db->selectOne('SELECT shelf.titles() AS n')['n'] ?? null, 'it reads a table its caller may not');
 
             $this->expectException(InsufficientPrivilegeException::class);
-            $this->db->select('SELECT title FROM shelf.books')->all();
+            $this->db->select('SELECT title FROM shelf.books');
         });
     }
 
@@ -387,13 +389,16 @@ final class SchemaFeaturesTest extends PostgreSqlTestCase
         });
 
         $this->db->insert('INSERT INTO shelf.books (title) VALUES (?), (?), (?)', ['a', 'b', 'c']);
-        self::assertSame(1, $this->db->selectOne('SELECT n FROM shelf.counts')['n'] ?? null, 'three rows, one statement');
+        $counts = $this->db->selectOne('SELECT n FROM shelf.counts');
+        self::assertSame(1, $counts['n'] ?? null, 'three rows, one statement');
 
         $this->db->table('shelf.books')->where('id', 1)->update(['title' => 'a']);
-        self::assertSame(1, $this->db->selectOne('SELECT n FROM shelf.counts')['n'] ?? null, 'the title did not change');
+        $counts = $this->db->selectOne('SELECT n FROM shelf.counts');
+        self::assertSame(1, $counts['n'] ?? null, 'the title did not change');
 
         $this->db->table('shelf.books')->where('id', 1)->update(['title' => 'z']);
-        self::assertSame(2, $this->db->selectOne('SELECT n FROM shelf.counts')['n'] ?? null);
+        $counts = $this->db->selectOne('SELECT n FROM shelf.counts');
+        self::assertSame(2, $counts['n'] ?? null);
     }
 
     #[Test]
@@ -803,10 +808,10 @@ final class SchemaFeaturesTest extends PostgreSqlTestCase
      */
     private function checks(): array
     {
-        return array_values(array_map(
+        return array_map(
             static fn(array $row): string => is_string($row['conname'] ?? null) ? $row['conname'] : '',
             $this->db->select("SELECT conname FROM pg_constraint WHERE contype = 'c' AND conrelid = 'shelf.books'::regclass ORDER BY conname")->all(),
-        ));
+        );
     }
 
     private function indexDefinition(string $index): string

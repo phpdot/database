@@ -24,8 +24,8 @@ final class ConnectionResilienceTest extends MySqlTestCase
     public function isConnectedReturnsFalseBeforeQueries(): void
     {
         $fresh = new \PHPdot\Database\DatabaseConnection(new \PHPdot\Database\Connection\MySql\MySqlConfig(
-            host: getenv('MYSQL_HOST') ?: '127.0.0.1',
-            port: (int) (getenv('MYSQL_PORT') ?: 3306),
+            host: self::env('MYSQL_HOST', '127.0.0.1'),
+            port: (int) self::env('MYSQL_PORT', '3306'),
             database: 'phpdot_test',
             username: 'root',
             password: 'root',
@@ -38,8 +38,8 @@ final class ConnectionResilienceTest extends MySqlTestCase
     public function ensureConnectedConnectsLazily(): void
     {
         $fresh = new \PHPdot\Database\DatabaseConnection(new \PHPdot\Database\Connection\MySql\MySqlConfig(
-            host: getenv('MYSQL_HOST') ?: '127.0.0.1',
-            port: (int) (getenv('MYSQL_PORT') ?: 3306),
+            host: self::env('MYSQL_HOST', '127.0.0.1'),
+            port: (int) self::env('MYSQL_PORT', '3306'),
             database: 'phpdot_test',
             username: 'root',
             password: 'root',

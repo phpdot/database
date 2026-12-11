@@ -38,7 +38,9 @@ final class QueryBuilderTest extends PostgreSqlTestCase
         self::assertSame(5, $this->db->table('users')->count());
         self::assertSame(4, $this->db->table('users')->where('active', 1)->count());
         self::assertSame(3, $this->db->table('users')->where('age', '>', 27)->count());
-        self::assertSame(35, (int) $this->db->table('users')->max('age'));
+        $max = $this->db->table('users')->max('age');
+        self::assertIsNumeric($max);
+        self::assertSame(35, (int) $max);
     }
 
     #[Test]

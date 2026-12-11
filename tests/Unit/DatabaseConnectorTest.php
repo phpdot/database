@@ -52,6 +52,7 @@ final class DatabaseConnectorTest extends TestCase
     public function is_alive_resets_a_leftover_open_transaction(): void
     {
         $connection = $this->connector->connect();
+        self::assertInstanceOf(DatabaseConnection::class, $connection);
         $connection->beginTransaction();
 
         self::assertSame(1, $connection->transactionLevel());

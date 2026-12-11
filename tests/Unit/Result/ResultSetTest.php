@@ -167,11 +167,17 @@ final class ResultSetTest extends TestCase
     public function mapTransformsRowsAndReturnsNewResultSet(): void
     {
         $result = new ResultSet($this->sampleRows);
-        $mapped = $result->map(fn(array $row): array => ['name' => strtoupper((string) $row['name'])]);
+        $mapped = $result->map(static function (array $row): array {
+            self::assertIsString($row['name']);
+
+            return ['name' => strtoupper($row['name'])];
+        });
 
         self::assertNotSame($result, $mapped);
         self::assertInstanceOf(ResultSet::class, $mapped);
-        self::assertSame('ALICE', $mapped->first()['name']);
+        $row = $mapped->first();
+        self::assertNotNull($row);
+        self::assertSame('ALICE', $row['name']);
         self::assertSame(3, $mapped->count());
     }
 
@@ -184,7 +190,9 @@ final class ResultSetTest extends TestCase
         self::assertNotSame($result, $filtered);
         self::assertInstanceOf(ResultSet::class, $filtered);
         self::assertSame(2, $filtered->count());
-        self::assertSame('Bob', $filtered->first()['name']);
+        $row = $filtered->first();
+        self::assertNotNull($row);
+        self::assertSame('Bob', $row['name']);
     }
 
     #[Test]
@@ -213,8 +221,12 @@ final class ResultSetTest extends TestCase
         $unique = $result->unique('role');
 
         self::assertSame(2, $unique->count());
-        self::assertSame(1, $unique->first()['id']);
-        self::assertSame(2, $unique->last()['id']);
+        $row = $unique->first();
+        self::assertNotNull($row);
+        self::assertSame(1, $row['id']);
+        $row = $unique->last();
+        self::assertNotNull($row);
+        self::assertSame(2, $row['id']);
     }
 
     #[Test]

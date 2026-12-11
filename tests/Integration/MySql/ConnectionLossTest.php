@@ -159,15 +159,20 @@ final class ConnectionLossTest extends MySqlTestCase
     {
         $connector = new DatabaseConnector($this->config());
         $pooled = $connector->connect();
+        self::assertInstanceOf(DatabaseConnection::class, $pooled);
 
         $this->killServerSide($this->connectionId($pooled));
 
         self::assertFalse($connector->isAlive($pooled), 'the pool must be told to discard it');
 
         $replacement = $connector->connect();
+        self::assertInstanceOf(DatabaseConnection::class, $replacement);
 
         self::assertTrue($connector->isAlive($replacement));
-        self::assertSame(1, (int) $replacement->selectOne('SELECT 1 AS one')['one']);
+        $row = $replacement->selectOne('SELECT 1 AS one');
+        self::assertNotNull($row);
+        self::assertIsNumeric($row['one']);
+        self::assertSame(1, (int) $row['one']);
 
         $replacement->close();
     }
@@ -182,8 +187,10 @@ final class ConnectionLossTest extends MySqlTestCase
     private function connectionId(DatabaseConnection $connection): int
     {
         $row = $connection->selectOne('SELECT CONNECTION_ID() AS id');
+        self::assertNotNull($row);
+        self::assertIsNumeric($row['id']);
 
-        return (int) ($row['id'] ?? 0);
+        return (int) $row['id'];
     }
 
     /**
@@ -208,11 +215,11 @@ final class ConnectionLossTest extends MySqlTestCase
     private function config(): MySqlConfig
     {
         return new MySqlConfig(
-            host: getenv('MYSQL_HOST') ?: '127.0.0.1',
-            port: (int) (getenv('MYSQL_PORT') ?: 3306),
-            database: getenv('MYSQL_DB') ?: 'phpdot_test',
-            username: getenv('MYSQL_USER') ?: 'root',
-            password: getenv('MYSQL_PASS') ?: 'root',
+            host: self::env('MYSQL_HOST', '127.0.0.1'),
+            port: (int) self::env('MYSQL_PORT', '3306'),
+            database: self::env('MYSQL_DB', 'phpdot_test'),
+            username: self::env('MYSQL_USER', 'root'),
+            password: self::env('MYSQL_PASS', 'root'),
         );
     }
 }

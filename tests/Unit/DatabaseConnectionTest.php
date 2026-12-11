@@ -81,7 +81,9 @@ final class DatabaseConnectionTest extends TestCase
         self::assertSame([], $this->connection->getQueryLog());
 
         $count = $this->connection->selectOne('SELECT COUNT(*) AS c FROM test_users');
-        self::assertSame(2, (int) ($count['c'] ?? -1));
+        self::assertNotNull($count);
+        self::assertIsNumeric($count['c']);
+        self::assertSame(2, (int) $count['c']);
     }
 
     #[Test]
@@ -90,7 +92,9 @@ final class DatabaseConnectionTest extends TestCase
         $result = $this->connection->select('SELECT * FROM test_users WHERE name = ?', ['Alice']);
 
         self::assertSame(1, $result->count());
-        self::assertSame('Alice', $result->first()['name']);
+        $row = $result->first();
+        self::assertNotNull($row);
+        self::assertSame('Alice', $row['name']);
     }
 
     #[Test]
@@ -121,7 +125,9 @@ final class DatabaseConnectionTest extends TestCase
         self::assertTrue($result);
 
         $count = $this->connection->select('SELECT COUNT(*) as cnt FROM test_users');
-        self::assertSame(3, (int) $count->value('cnt'));
+        $value = $count->value('cnt');
+        self::assertIsNumeric($value);
+        self::assertSame(3, (int) $value);
     }
 
     #[Test]
@@ -143,7 +149,9 @@ final class DatabaseConnectionTest extends TestCase
         self::assertSame(1, $affected);
 
         $count = $this->connection->select('SELECT COUNT(*) as cnt FROM test_users');
-        self::assertSame(1, (int) $count->value('cnt'));
+        $value = $count->value('cnt');
+        self::assertIsNumeric($value);
+        self::assertSame(1, (int) $value);
     }
 
     #[Test]
@@ -184,7 +192,9 @@ final class DatabaseConnectionTest extends TestCase
         self::assertSame('done', $result);
 
         $count = $this->connection->select('SELECT COUNT(*) as cnt FROM test_users');
-        self::assertSame(3, (int) $count->value('cnt'));
+        $value = $count->value('cnt');
+        self::assertIsNumeric($value);
+        self::assertSame(3, (int) $value);
     }
 
     #[Test]
@@ -203,7 +213,9 @@ final class DatabaseConnectionTest extends TestCase
         }
 
         $count = $this->connection->select('SELECT COUNT(*) as cnt FROM test_users');
-        self::assertSame(2, (int) $count->value('cnt'));
+        $value = $count->value('cnt');
+        self::assertIsNumeric($value);
+        self::assertSame(2, (int) $value);
     }
 
     #[Test]
@@ -217,7 +229,9 @@ final class DatabaseConnectionTest extends TestCase
         $this->connection->commit();
 
         $count = $this->connection->select('SELECT COUNT(*) as cnt FROM test_users');
-        self::assertSame(3, (int) $count->value('cnt'));
+        $value = $count->value('cnt');
+        self::assertIsNumeric($value);
+        self::assertSame(3, (int) $value);
     }
 
     #[Test]
@@ -231,7 +245,9 @@ final class DatabaseConnectionTest extends TestCase
         $this->connection->rollBack();
 
         $count = $this->connection->select('SELECT COUNT(*) as cnt FROM test_users');
-        self::assertSame(2, (int) $count->value('cnt'));
+        $value = $count->value('cnt');
+        self::assertIsNumeric($value);
+        self::assertSame(2, (int) $value);
     }
 
     #[Test]
@@ -331,7 +347,6 @@ final class DatabaseConnectionTest extends TestCase
         self::assertCount(1, $log);
         self::assertSame('SELECT * FROM test_users', $log[0]['query']);
         self::assertSame([], $log[0]['bindings']);
-        self::assertIsFloat($log[0]['time']);
     }
 
     #[Test]

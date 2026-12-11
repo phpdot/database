@@ -25,8 +25,8 @@ final class SqliteConfigTest extends TestCase
         $config = SqliteConfig::fromArray('cache', ['driver' => 'sqlite', 'database' => '/tmp/app.sqlite']);
         $params = $config->dbalParams();
 
-        self::assertSame('pdo_sqlite', $params['driver']);
-        self::assertSame('/tmp/app.sqlite', $params['path']);
+        self::assertSame('pdo_sqlite', $params['driver'] ?? null);
+        self::assertSame('/tmp/app.sqlite', $params['path'] ?? null);
         self::assertSame('sqlite', $config->driver());
         self::assertSame('/tmp/app.sqlite', $config->database());
     }

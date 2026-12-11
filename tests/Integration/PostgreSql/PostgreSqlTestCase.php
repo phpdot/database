@@ -17,11 +17,11 @@ abstract class PostgreSqlTestCase extends TestCase
     protected function setUp(): void
     {
         $this->db = new DatabaseConnection(new PostgresConfig(
-            host: getenv('PG_HOST') ?: '127.0.0.1',
-            port: (int) (getenv('PG_PORT') ?: 5432),
-            database: getenv('PG_DB') ?: 'phpdot_test',
-            username: getenv('PG_USER') ?: 'postgres',
-            password: getenv('PG_PASS') ?: 'postgres',
+            host: self::env('PG_HOST', '127.0.0.1'),
+            port: (int) self::env('PG_PORT', '5432'),
+            database: self::env('PG_DB', 'phpdot_test'),
+            username: self::env('PG_USER', 'postgres'),
+            password: self::env('PG_PASS', 'postgres'),
         ));
 
         try {
@@ -75,6 +75,17 @@ abstract class PostgreSqlTestCase extends TestCase
             ['name' => 'Diana', 'email' => 'diana@example.com', 'age' => 28, 'active' => 1, 'balance' => 0.00, 'tags' => '["user"]'],
             ['name' => 'Eve', 'email' => 'eve@example.com', 'age' => 22, 'active' => 1, 'balance' => 500.00, 'tags' => '["vip"]'],
         ]);
+    }
+
+    protected static function env(string $name, string $default): string
+    {
+        $value = getenv($name);
+
+        if ($value === false || $value === '') {
+            return $default;
+        }
+
+        return $value;
     }
 
     /**
