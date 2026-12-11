@@ -33,6 +33,17 @@ final class DatabaseManagerTest extends TestCase
     }
 
     #[Test]
+    public function aBlockThatCarriesItsPoolSizingStillConnects(): void
+    {
+        $manager = new DatabaseManager(new DatabaseConfig(
+            default: 'main',
+            connections: ['main' => ['driver' => 'sqlite', 'database' => ':memory:', 'pool' => ['min' => 1, 'max' => 3]]],
+        ));
+
+        self::assertSame([['one' => 1]], $manager->connection()->select('SELECT 1 AS one')->toArray());
+    }
+
+    #[Test]
     public function connectionReturnsConnectionInstance(): void
     {
         $connection = $this->manager->connection();

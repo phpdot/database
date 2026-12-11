@@ -20,14 +20,20 @@ driver-specific grammars.
 | Requirement | Constraint |
 |---|---|
 | PHP | `>= 8.5` |
+| `ext-swoole` | `>= 6.2` (through `phpdot/pool`) |
 | `doctrine/dbal` | `^4.4` |
+| `phpdot/config` | `^0.7` |
 | `phpdot/console` | `^0.7` |
 | `phpdot/contracts` | `^0.7` |
+| `phpdot/package` | `^0.7` |
 | `phpdot/path` | `^0.7` |
+| `phpdot/pool` | `^0.7` |
 | `psr/log` | `^3.0` |
 | `symfony/console` | `^8.0` |
 
-Bring the PDO driver for your engine (`pdo_mysql`, `pdo_pgsql`, or `pdo_sqlite`). `phpdot/console` and
+The package needs `phpdot/pool` and `ext-swoole`: every connection an application resolves is pooled
+(below), so it does not install without them. Bring the PDO driver for your engine (`pdo_mysql`,
+`pdo_pgsql`, or `pdo_sqlite`). `phpdot/console` and
 `phpdot/path` serve the `database:migrate` command, and `phpdot/path` brings `phpdot/container` with it. The
 `#[Config('database')]` attribute on `DatabaseConfig` stays inert until a phpdot application reflects it.
 
@@ -56,6 +62,58 @@ $db = new DatabaseConnection(new MySqlConfig(
 
 $memory = new DatabaseConnection(new SqliteConfig(database: ':memory:'));
 ```
+
+### Named connections in an application
+
+In a phpdot application the connections come from `config/database.php` and the application binds
+nothing. `DatabaseDefinitions`, a `#[Definitions]` provider that phpdot/package calls at boot, gives
+every name in `connections` a pool `database.<name>`, built by `ConnectionFactory` from that
+connection's own block (so each picks its own driver), and a container entry:
+
+```php
+// config/database.php
+return [
+    'default' => 'pgsql',
+    'connections' => [
+        'pgsql' => [
+            'driver' => 'pgsql',
+            'host' => env('DB_HOST'),
+            'database' => env('DB_DATABASE'),
+            'pool' => ['min' => 2, 'max' => 100],
+        ],
+        'reports' => [
+            'driver' => 'pgsql',
+            'host' => env('DB_REPORTS_HOST'),
+            'database' => 'reports',
+            'pool' => ['max' => 10],
+        ],
+    ],
+];
+```
+
+```php
+use PHPdot\Container\Attribute\Inject;
+use PHPdot\Database\DatabaseConnection;
+
+final readonly class SalesReport
+{
+    public function __construct(
+        private DatabaseConnection $db,                              // the default: pgsql
+        #[Inject('db.reports')] private DatabaseConnection $reports, // every other: db.<name>
+    ) {}
+}
+```
+
+| Connection | Container id | Pool |
+|---|---|---|
+| the `default` | `DatabaseConnection::class` | `database.<default>` |
+| every other name | `db.<name>` | `database.<name>` |
+
+Each `pool` key sizes that connection's own pool, as phpdot/pool reads it anywhere (`min`, `max`,
+`borrowTimeout`, …); it never reaches the driver. A resolution borrows inside a coroutine and is
+released when the coroutine ends; outside one (a console command, a migration) it is a dedicated
+connection. A `default` that names no connection throws a `DatabaseException` at boot. Binding the
+same id in the application overrides it.
 
 ### Query builder
 
@@ -155,7 +213,8 @@ case (`CreateUsersTable`, `create users table` and `create-users-table` all beco
 that cannot become one, or that another migration under the path already carries, throws a `MigrationException`.
 
 `database:migrate` runs the pending migrations under the `database` path of the `phpdot/path` registry
-(`{database}/migrations`); `--status` lists every migration with its batch, and `--pretend` prints the SQL
+(`{database}/migrations`), declared by phpdot/path as `{path.base}/database`, so a new project needs
+nothing added; it migrates the default connection; `--status` lists every migration with its batch, and `--pretend` prints the SQL
 without changing anything.
 
 ### Beyond columns (PostgreSQL)

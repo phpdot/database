@@ -1,0 +1,190 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PHPdot\Database\Tests\Unit;
+
+use PHPdot\Config\Configuration;
+use PHPdot\Container\ContainerBuilder;
+use PHPdot\Container\Definition\ScopedDefinition;
+use PHPdot\Container\Scope;
+use PHPdot\Container\ScopedContainer;
+use PHPdot\Database\DatabaseConnection;
+use PHPdot\Database\DatabaseConnector;
+use PHPdot\Database\DatabaseDefinitions;
+use PHPdot\Database\Exception\DatabaseException;
+use PHPdot\Database\Tests\Fixtures\Injected\ReportsReader;
+use PHPdot\Pool\PoolConfig;
+use PHPdot\Pool\PoolRegistry;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
+
+use function Swoole\Coroutine\run;
+
+final class DatabaseDefinitionsTest extends TestCase
+{
+    private string $dir;
+
+    protected function setUp(): void
+    {
+        $this->dir = sys_get_temp_dir() . '/phpdot-database-definitions-' . bin2hex(random_bytes(4));
+        mkdir($this->dir . '/config', 0o755, true);
+    }
+
+    protected function tearDown(): void
+    {
+        exec('rm -rf ' . escapeshellarg($this->dir));
+    }
+
+    #[Test]
+    public function theDefaultIsTheClassItselfAndEveryOtherIsBoundByName(): void
+    {
+        $this->database('main', ['main' => $this->sqlite('main'), 'reports' => $this->sqlite('reports'), 'audit' => $this->sqlite('audit')]);
+
+        $definitions = DatabaseDefinitions::definitions($this->config());
+
+        self::assertSame([DatabaseConnection::class, 'db.reports', 'db.audit'], array_keys($definitions));
+
+        foreach ($definitions as $definition) {
+            self::assertInstanceOf(ScopedDefinition::class, $definition);
+            self::assertSame(Scope::SCOPED, $definition->scope, 'borrowed per coroutine and released at its end, as pooled() does');
+        }
+    }
+
+    #[Test]
+    public function eachNameConnectsToItsOwnDatabase(): void
+    {
+        $this->database('main', ['main' => $this->sqlite('main'), 'reports' => $this->sqlite('reports')]);
+        $container = $this->container();
+
+        $main = $container->get(DatabaseConnection::class);
+        $reports = $container->get('db.reports');
+        self::assertInstanceOf(DatabaseConnection::class, $main);
+        self::assertInstanceOf(DatabaseConnection::class, $reports);
+
+        $reports->statement('CREATE TABLE totals (amount TEXT)');
+
+        self::assertFileExists($this->dir . '/reports.sqlite');
+        self::assertSame([], $main->select("SELECT name FROM sqlite_master WHERE name = 'totals'")->toArray(), 'the table is in reports only');
+    }
+
+    #[Test]
+    public function aServiceGetsANamedConnectionByInject(): void
+    {
+        $this->database('main', ['main' => $this->sqlite('main'), 'reports' => $this->sqlite('reports')]);
+        $container = $this->container();
+
+        $reader = $container->get(ReportsReader::class);
+        self::assertInstanceOf(ReportsReader::class, $reader);
+
+        $reader->reports->statement('CREATE TABLE totals (amount TEXT)');
+
+        self::assertSame(1, count($reader->reports->select("SELECT name FROM sqlite_master WHERE name = 'totals'")->toArray()));
+        self::assertSame([], $reader->main->select("SELECT name FROM sqlite_master WHERE name = 'totals'")->toArray());
+    }
+
+    #[Test]
+    public function aConnectionsOwnPoolKeySizesItsPool(): void
+    {
+        $this->database('main', [
+            'main' => $this->sqlite('main') + ['pool' => ['min' => 1, 'max' => 40]],
+            'reports' => $this->sqlite('reports') + ['pool' => ['min' => 1, 'max' => 3]],
+        ]);
+        $container = $this->container();
+        $sizes = [];
+
+        run(static function () use ($container, &$sizes): void {
+            $container->get(DatabaseConnection::class);
+            $container->get('db.reports');
+
+            $registry = $container->get(PoolRegistry::class);
+            self::assertInstanceOf(PoolRegistry::class, $registry);
+
+            foreach (['database.main', 'database.reports'] as $name) {
+                $pool = $registry->pool($name, DatabaseConnector::class);
+                $config = new ReflectionProperty($pool, 'config')->getValue($pool);
+                self::assertInstanceOf(PoolConfig::class, $config);
+                $sizes[$name] = $config->maxConnections;
+            }
+
+            $registry->drainAll();
+        });
+
+        self::assertSame(['database.main' => 40, 'database.reports' => 3], $sizes);
+    }
+
+    #[Test]
+    public function aDefaultThatNamesNoConnectionIsRefused(): void
+    {
+        $this->database('missing', ['main' => $this->sqlite('main')]);
+
+        $this->expectException(DatabaseException::class);
+        $this->expectExceptionMessage("'missing'");
+
+        DatabaseDefinitions::definitions($this->config());
+    }
+
+    #[Test]
+    public function theApplicationOverridesANamedConnectionByBindingTheSameId(): void
+    {
+        $this->database('main', ['main' => $this->sqlite('main'), 'reports' => $this->sqlite('reports')]);
+        $config = $this->config();
+        $mine = $this->sqlite('mine');
+
+        $builder = new ContainerBuilder();
+        $builder->addDefinitions([Configuration::class => $config]);
+        $builder->addDefinitions(DatabaseDefinitions::definitions($config));
+        $builder->addDefinitions(['db.reports' => DatabaseDefinitions::definitions($this->configWith('mine', ['mine' => $mine]))[DatabaseConnection::class]]);
+        $container = $builder->build();
+
+        $reports = $container->get('db.reports');
+        self::assertInstanceOf(DatabaseConnection::class, $reports);
+        $reports->statement('CREATE TABLE mine (id INTEGER)');
+
+        self::assertFileExists($this->dir . '/mine.sqlite');
+    }
+
+    private function container(): ScopedContainer
+    {
+        $config = $this->config();
+        $builder = new ContainerBuilder();
+        $builder->addDefinitions([Configuration::class => $config]);
+        $builder->addDefinitions(DatabaseDefinitions::definitions($config));
+
+        return $builder->build();
+    }
+
+    private function config(): Configuration
+    {
+        return new Configuration($this->dir . '/config');
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $connections
+     */
+    private function configWith(string $default, array $connections): Configuration
+    {
+        $dir = $this->dir . '/other-config';
+        mkdir($dir, 0o755, true);
+        file_put_contents($dir . '/database.php', '<?php return ' . var_export(['default' => $default, 'connections' => $connections], true) . ';');
+
+        return new Configuration($dir);
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $connections
+     */
+    private function database(string $default, array $connections): void
+    {
+        file_put_contents($this->dir . '/config/database.php', '<?php return ' . var_export(['default' => $default, 'connections' => $connections], true) . ';');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function sqlite(string $name): array
+    {
+        return ['driver' => 'sqlite', 'database' => $this->dir . '/' . $name . '.sqlite'];
+    }
+}
