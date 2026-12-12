@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace PHPdot\Database\Schema;
 
+use PHPdot\Database\Query\Expression;
+
 final class IndexDefinition
 {
     private string $algorithm = '';
@@ -27,12 +29,12 @@ final class IndexDefinition
      * Define an index of the given type over one or more columns.
      *
      * @param string $type The index type (primary, unique, index, fulltext, spatial)
-     * @param string|list<string> $columns The column(s) in the index
+     * @param string|Expression|list<string|Expression> $columns The column(s) in the index
      * @param string|null $name Optional index name
      */
     public function __construct(
         private readonly string $type,
-        private readonly string|array $columns,
+        private readonly string|Expression|array $columns,
         private readonly null|string $name = null,
     ) {}
 
@@ -122,9 +124,9 @@ final class IndexDefinition
     /**
      * Get the indexed column(s).
      *
-     * @return string|list<string>
+     * @return string|Expression|list<string|Expression>
      */
-    public function getColumns(): string|array
+    public function getColumns(): string|Expression|array
     {
         return $this->columns;
     }

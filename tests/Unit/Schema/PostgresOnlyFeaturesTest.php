@@ -14,6 +14,7 @@ namespace PHPdot\Database\Tests\Unit\Schema;
 
 use Closure;
 use PHPdot\Database\Exception\SchemaException;
+use PHPdot\Database\Query\Expression;
 use PHPdot\Database\Schema\Blueprint;
 use PHPdot\Database\Schema\Grammar\MySqlSchemaGrammar;
 use PHPdot\Database\Schema\Grammar\SchemaGrammar;
@@ -55,6 +56,12 @@ final class PostgresOnlyFeaturesTest extends TestCase
         yield 'a partial index' => [static function (Blueprint $table): void {
             $table->unique('title')->where('deleted_at IS NULL');
         }, 'a partial index'];
+        yield 'an index on an expression' => [static function (Blueprint $table): void {
+            $table->unique(new Expression('lower(title)'), 'books_title_once');
+        }, 'an index on an expression'];
+        yield 'a time with its zone' => [static function (Blueprint $table): void {
+            $table->timestampTz('lent_at');
+        }, 'a time with its zone'];
         yield 'an index comment' => [static function (Blueprint $table): void {
             $table->index('title')->comment('the list page');
         }, 'an index comment'];

@@ -14,6 +14,8 @@ declare(strict_types=1);
 
 namespace PHPdot\Database\Schema;
 
+use PHPdot\Database\Query\Expression;
+
 final class Blueprint
 {
     /**
@@ -416,6 +418,19 @@ final class Blueprint
     }
 
     /**
+     * Create a column that holds an instant: a TIMESTAMP WITH TIME ZONE (PostgreSQL).
+     *
+     * @param string $column The column name
+     * @param int $precision Fractional seconds precision; the database's own, microseconds, when 0
+     *
+     * @return ColumnDefinition
+     */
+    public function timestampTz(string $column, int $precision = 0): ColumnDefinition
+    {
+        return $this->addColumn('timestampTz', $column, ['precision' => $precision]);
+    }
+
+    /**
      * Create a TIME column.
      *
      * @param string $column The column name
@@ -675,12 +690,12 @@ final class Blueprint
     /**
      * Add a unique index.
      *
-     * @param string|list<string> $columns The column(s) for the unique index
+     * @param string|Expression|list<string|Expression> $columns The column(s) for the unique index; an Expression is indexed as it is written (PostgreSQL) and the index needs a name
      * @param string|null $name Optional index name
      *
      * @return IndexDefinition
      */
-    public function unique(string|array $columns, null|string $name = null): IndexDefinition
+    public function unique(string|Expression|array $columns, null|string $name = null): IndexDefinition
     {
         return $this->addIndex('unique', $columns, $name);
     }
@@ -688,12 +703,12 @@ final class Blueprint
     /**
      * Add a regular index.
      *
-     * @param string|list<string> $columns The column(s) for the index
+     * @param string|Expression|list<string|Expression> $columns The column(s) for the index; an Expression is indexed as it is written (PostgreSQL) and the index needs a name
      * @param string|null $name Optional index name
      *
      * @return IndexDefinition
      */
-    public function index(string|array $columns, null|string $name = null): IndexDefinition
+    public function index(string|Expression|array $columns, null|string $name = null): IndexDefinition
     {
         return $this->addIndex('index', $columns, $name);
     }
@@ -1179,12 +1194,12 @@ final class Blueprint
      * Add an index definition to the blueprint.
      *
      * @param string $type The index type
-     * @param string|list<string> $columns The column(s) for the index
+     * @param string|Expression|list<string|Expression> $columns The column(s) for the index
      * @param string|null $name Optional index name
      *
      * @return IndexDefinition
      */
-    private function addIndex(string $type, string|array $columns, null|string $name = null): IndexDefinition
+    private function addIndex(string $type, string|Expression|array $columns, null|string $name = null): IndexDefinition
     {
         $index = new IndexDefinition($type, $columns, $name);
         $this->indexes[] = $index;

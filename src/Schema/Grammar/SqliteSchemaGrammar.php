@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace PHPdot\Database\Schema\Grammar;
 
 use PHPdot\Database\Exception\SchemaException;
+use PHPdot\Database\Query\Expression;
 use PHPdot\Database\Schema\Blueprint;
 use PHPdot\Database\Schema\ColumnDefinition;
 use PHPdot\Database\Schema\IndexDefinition;
@@ -68,7 +69,7 @@ final class SqliteSchemaGrammar extends SchemaGrammar
             if ($index->getType() === 'primary') {
                 $idxColumns = $index->getColumns();
                 $columnList = is_array($idxColumns) ? $idxColumns : [$idxColumns];
-                $wrapped = implode(', ', array_map(fn(string $c): string => $this->wrapColumn($c), $columnList));
+                $wrapped = implode(', ', array_map($this->wrapKey(...), $columnList));
                 $columns[] = 'PRIMARY KEY (' . $wrapped . ')';
             }
         }
@@ -110,7 +111,7 @@ final class SqliteSchemaGrammar extends SchemaGrammar
      * @param string $type The index type
      * @param string|null $name Optional index name
      * @param string $table The unprefixed table name
-     * @param list<string> $columns The indexed columns
+     * @param list<string|Expression> $columns The indexed columns
      * @param IndexDefinition|null $index The source index, when available
      */
     protected function compileCreateIndexStatement(string $type, null|string $name, string $table, array $columns, null|IndexDefinition $index = null): string
@@ -291,6 +292,7 @@ final class SqliteSchemaGrammar extends SchemaGrammar
             'binary', 'blob' => 'BLOB',
             'json', 'jsonb' => 'TEXT',
             'uuid' => 'VARCHAR(36)',
+            'timestampTz' => throw SchemaException::unsupportedOperation('a time with its zone', static::DRIVER),
             'ipAddress' => 'VARCHAR(45)',
             'macAddress' => 'VARCHAR(17)',
             'enum' => $this->compileEnumCheck($column),

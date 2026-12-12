@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace PHPdot\Database\Schema\Grammar;
 
+use PHPdot\Database\Exception\SchemaException;
 use PHPdot\Database\Schema\Blueprint;
 use PHPdot\Database\Schema\ColumnDefinition;
 
@@ -220,6 +221,7 @@ final class MySqlSchemaGrammar extends SchemaGrammar
             'date' => 'DATE',
             'dateTime' => $this->compileDateTimePrecision('DATETIME', $column),
             'timestamp' => $this->compileDateTimePrecision('TIMESTAMP', $column),
+            'timestampTz' => throw SchemaException::unsupportedOperation('a time with its zone', static::DRIVER),
             'time' => $this->compileDateTimePrecision('TIME', $column),
             'year' => 'YEAR',
             'binary' => 'BINARY(' . $column->getIntAttribute('length', 255) . ')',

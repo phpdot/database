@@ -26,6 +26,7 @@ final readonly class DatabaseConfig
      *
      * @param string $default The name of the connection used when none is specified
      * @param array<string, array<string, mixed>> $connections Named driver-tagged parameter blocks
+     * @param string $migrations The name of the connection database:migrate runs on; empty for the default
      */
     public function __construct(
         public string $default = 'default',
@@ -40,6 +41,7 @@ final readonly class DatabaseConfig
                 'charset' => 'utf8mb4',
             ],
         ],
+        public string $migrations = '',
     ) {}
 
     /**

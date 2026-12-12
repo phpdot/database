@@ -8,7 +8,8 @@ declare(strict_types=1);
  *
  * Each is a pool `database.<name>` whose connector the ConnectionFactory builds from that
  * connection's own block, so the driver is the block's own and its `pool` key sizes the pool.
- * The application binds nothing; binding the same id overrides it.
+ * A unit of work (TransactionInterface) is the default connection's, and migrations run on the connection the
+ * `migrations` key names. The application binds nothing; binding the same id overrides it.
  *
  * @author Omar Hamdan <omar@phpdot.com>
  * @license MIT
@@ -17,20 +18,28 @@ declare(strict_types=1);
 namespace PHPdot\Database;
 
 use PHPdot\Config\Configuration;
+
+use function PHPdot\Container\scoped;
+
+use PHPdot\Contracts\Database\TransactionInterface;
 use PHPdot\Database\Config\DatabaseConfig;
 use PHPdot\Database\Connection\ConnectionFactory;
 use PHPdot\Database\Exception\DatabaseException;
+use PHPdot\Database\Migration\MigrationRepository;
+use PHPdot\Database\Migration\Migrator;
 use PHPdot\Package\Attribute\Definitions;
 use PHPdot\Package\Contract\DefinitionsProvider;
 use PHPdot\Pool\ConnectorFactory;
 
 use function PHPdot\Pool\pooled;
 
+use Psr\Container\ContainerInterface;
+
 #[Definitions]
 final class DatabaseDefinitions implements DefinitionsProvider
 {
     /**
-     * @throws DatabaseException When the default connection is not among the connections
+     * @throws DatabaseException When the default or the migrations connection is not among the connections
      */
     public static function definitions(Configuration $config): array
     {
@@ -38,6 +47,12 @@ final class DatabaseDefinitions implements DefinitionsProvider
 
         if (!$database->has($database->default)) {
             throw new DatabaseException("config/database.php names '{$database->default}' as its default connection and defines no connection by that name.");
+        }
+
+        $migrations = $database->migrations === '' ? $database->default : $database->migrations;
+
+        if (!$database->has($migrations)) {
+            throw new DatabaseException("config/database.php names '{$migrations}' as its migrations connection and defines no connection by that name.");
         }
 
         $factory = new ConnectionFactory();
@@ -50,7 +65,29 @@ final class DatabaseDefinitions implements DefinitionsProvider
             ));
         }
 
+        $owner = self::id($migrations, $database->default);
+
+        $definitions[TransactionInterface::class] = scoped(static fn(ContainerInterface $c): TransactionInterface => self::connection($c, DatabaseConnection::class));
+        $definitions[MigrationRepository::class] = scoped(static fn(ContainerInterface $c): MigrationRepository => new MigrationRepository(self::connection($c, $owner)));
+        $definitions[Migrator::class] = scoped(static function (ContainerInterface $c) use ($owner): Migrator {
+            $connection = self::connection($c, $owner);
+
+            return new Migrator($connection, new MigrationRepository($connection));
+        });
+
         return $definitions;
+    }
+
+    /**
+     * @throws DatabaseException When the entry is not a connection
+     */
+    private static function connection(ContainerInterface $container, string $id): DatabaseConnection
+    {
+        $connection = $container->get($id);
+
+        return $connection instanceof DatabaseConnection
+            ? $connection
+            : throw new DatabaseException("The container entry '{$id}' is not a database connection.");
     }
 
     /**

@@ -9,10 +9,13 @@ use PHPdot\Container\ContainerBuilder;
 use PHPdot\Container\Definition\ScopedDefinition;
 use PHPdot\Container\Scope;
 use PHPdot\Container\ScopedContainer;
+use PHPdot\Contracts\Database\TransactionInterface;
 use PHPdot\Database\DatabaseConnection;
 use PHPdot\Database\DatabaseConnector;
 use PHPdot\Database\DatabaseDefinitions;
 use PHPdot\Database\Exception\DatabaseException;
+use PHPdot\Database\Migration\MigrationRepository;
+use PHPdot\Database\Migration\Migrator;
 use PHPdot\Database\Tests\Fixtures\Injected\ReportsReader;
 use PHPdot\Pool\PoolConfig;
 use PHPdot\Pool\PoolRegistry;
@@ -44,7 +47,10 @@ final class DatabaseDefinitionsTest extends TestCase
 
         $definitions = DatabaseDefinitions::definitions($this->config());
 
-        self::assertSame([DatabaseConnection::class, 'db.reports', 'db.audit'], array_keys($definitions));
+        self::assertSame(
+            [DatabaseConnection::class, 'db.reports', 'db.audit', TransactionInterface::class, MigrationRepository::class, Migrator::class],
+            array_keys($definitions),
+        );
 
         foreach ($definitions as $definition) {
             self::assertInstanceOf(ScopedDefinition::class, $definition);
@@ -115,6 +121,44 @@ final class DatabaseDefinitionsTest extends TestCase
     }
 
     #[Test]
+    public function aUnitOfWorkIsTheDefaultConnections(): void
+    {
+        $this->database('main', ['main' => $this->sqlite('main'), 'reports' => $this->sqlite('reports')]);
+        $container = $this->container();
+
+        self::assertSame($container->get(DatabaseConnection::class), $container->get(TransactionInterface::class));
+    }
+
+    #[Test]
+    public function migrationsRunOnTheConnectionTheConfigNames(): void
+    {
+        mkdir($this->dir . '/migrations');
+
+        foreach (['' => 'main', 'main' => 'main', 'owner' => 'owner'] as $named => $expected) {
+            $this->database('main', ['main' => $this->sqlite('main'), 'owner' => $this->sqlite('owner')], $named);
+            $migrator = $this->container()->get(Migrator::class);
+            self::assertInstanceOf(Migrator::class, $migrator);
+
+            $migrator->status($this->dir . '/migrations');
+
+            self::assertFileExists($this->dir . '/' . $expected . '.sqlite');
+            self::assertFileDoesNotExist($this->dir . '/' . ($expected === 'main' ? 'owner' : 'main') . '.sqlite');
+            unlink($this->dir . '/' . $expected . '.sqlite');
+        }
+    }
+
+    #[Test]
+    public function aMigrationsConnectionThatIsNotDefinedIsRefused(): void
+    {
+        $this->database('main', ['main' => $this->sqlite('main')], 'missing');
+
+        $this->expectException(DatabaseException::class);
+        $this->expectExceptionMessage("'missing' as its migrations connection");
+
+        DatabaseDefinitions::definitions($this->config());
+    }
+
+    #[Test]
     public function aDefaultThatNamesNoConnectionIsRefused(): void
     {
         $this->database('missing', ['main' => $this->sqlite('main')]);
@@ -175,9 +219,9 @@ final class DatabaseDefinitionsTest extends TestCase
     /**
      * @param array<string, array<string, mixed>> $connections
      */
-    private function database(string $default, array $connections): void
+    private function database(string $default, array $connections, string $migrations = ''): void
     {
-        file_put_contents($this->dir . '/config/database.php', '<?php return ' . var_export(['default' => $default, 'connections' => $connections], true) . ';');
+        file_put_contents($this->dir . '/config/database.php', '<?php return ' . var_export(['default' => $default, 'connections' => $connections, 'migrations' => $migrations], true) . ';');
     }
 
     /**

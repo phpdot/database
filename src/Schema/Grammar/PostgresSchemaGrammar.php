@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace PHPdot\Database\Schema\Grammar;
 
 use PHPdot\Database\Exception\SchemaException;
+use PHPdot\Database\Query\Expression;
 use PHPdot\Database\Schema\Blueprint;
 use PHPdot\Database\Schema\ColumnDefinition;
 use PHPdot\Database\Schema\IndexDefinition;
@@ -50,6 +51,14 @@ final class PostgresSchemaGrammar extends SchemaGrammar
         }
 
         return '"' . str_replace('"', '""', $column) . '"';
+    }
+
+    /**
+     * @inheritDoc
+     */
+    protected function wrapKey(string|Expression $key): string
+    {
+        return is_string($key) ? $this->wrapColumn($key) : '(' . $key->value . ')';
     }
 
     /**
@@ -410,7 +419,7 @@ final class PostgresSchemaGrammar extends SchemaGrammar
      * @param string $type The index type
      * @param string|null $name Optional index name
      * @param string $table The unprefixed table name
-     * @param list<string> $columns The indexed columns
+     * @param list<string|Expression> $columns The indexed columns
      * @param IndexDefinition|null $index The source index, when available
      */
     protected function compileCreateIndexStatement(string $type, null|string $name, string $table, array $columns, null|IndexDefinition $index = null): string
@@ -423,7 +432,7 @@ final class PostgresSchemaGrammar extends SchemaGrammar
             $language = $index !== null && $index->getLanguage() !== '' ? $index->getLanguage() : 'english';
             $expression = implode(
                 " || ' ' || ",
-                array_map(fn(string $c): string => "coalesce(" . $this->wrapColumn($c) . ", '')", $columns),
+                array_map(fn(string|Expression $c): string => "coalesce(" . $this->wrapKey($c) . ", '')", $columns),
             );
 
             return 'CREATE INDEX ' . $this->wrapColumn($indexName) . ' ON ' . $wrappedTable
@@ -431,13 +440,13 @@ final class PostgresSchemaGrammar extends SchemaGrammar
         }
 
         if ($type === 'spatial') {
-            $wrappedColumns = implode(', ', array_map(fn(string $c): string => $this->wrapColumn($c), $columns));
+            $wrappedColumns = implode(', ', array_map($this->wrapKey(...), $columns));
 
             return 'CREATE INDEX ' . $this->wrapColumn($indexName) . ' ON ' . $wrappedTable
                 . ' USING GIST (' . $wrappedColumns . ')' . $where;
         }
 
-        $wrappedColumns = implode(', ', array_map(fn(string $c): string => $this->wrapColumn($c), $columns));
+        $wrappedColumns = implode(', ', array_map($this->wrapKey(...), $columns));
         $unique = $type === 'unique' ? 'UNIQUE ' : '';
         $using = $index !== null && $index->getAlgorithm() !== '' ? ' USING ' . $index->getAlgorithm() : '';
 
@@ -450,7 +459,7 @@ final class PostgresSchemaGrammar extends SchemaGrammar
      *
      * @param IndexDefinition $index The index
      * @param string $table The unprefixed table name
-     * @param list<string> $columns The indexed columns
+     * @param list<string|Expression> $columns The indexed columns
      *
      * @return list<string>
      */
@@ -500,7 +509,7 @@ final class PostgresSchemaGrammar extends SchemaGrammar
                     $statements[] = 'ALTER TABLE ' . $table . ' ALTER COLUMN ' . $wrapped . ' SET DEFAULT CURRENT_TIMESTAMP';
                 } elseif (array_key_exists('default', $column->getAttributes())) {
                     $statements[] = 'ALTER TABLE ' . $table . ' ALTER COLUMN ' . $wrapped
-                        . ' SET DEFAULT ' . $this->getDefaultValue($column->getAttribute('default'));
+                        . ' SET DEFAULT ' . $this->compileDefault($column);
                 } else {
                     $statements[] = 'ALTER TABLE ' . $table . ' ALTER COLUMN ' . $wrapped . ' DROP DEFAULT';
                 }
@@ -522,7 +531,7 @@ final class PostgresSchemaGrammar extends SchemaGrammar
         foreach ($blueprint->getIndexes() as $index) {
             $indexColumns = $index->getColumns();
             $columnList = is_array($indexColumns) ? $indexColumns : [$indexColumns];
-            $wrappedColumns = implode(', ', array_map(fn(string $c): string => $this->wrapColumn($c), $columnList));
+            $wrappedColumns = implode(', ', array_map($this->wrapKey(...), $columnList));
 
             if ($index->getType() === 'primary') {
                 $statements[] = 'ALTER TABLE ' . $table . ' ADD PRIMARY KEY (' . $wrappedColumns . ')';
@@ -608,6 +617,7 @@ final class PostgresSchemaGrammar extends SchemaGrammar
             'date' => 'DATE',
             'dateTime' => $this->compileDateTimePrecision('TIMESTAMP', $column),
             'timestamp' => $this->compileDateTimePrecision('TIMESTAMP', $column),
+            'timestampTz' => $this->compileDateTimePrecision('TIMESTAMPTZ', $column),
             'time' => $this->compileDateTimePrecision('TIME', $column),
             'year' => 'INTEGER',
             'binary' => 'BYTEA',
@@ -658,10 +668,26 @@ final class PostgresSchemaGrammar extends SchemaGrammar
         if ($column->getAttribute('useCurrent') === true) {
             $sql .= ' DEFAULT CURRENT_TIMESTAMP';
         } elseif (array_key_exists('default', $column->getAttributes())) {
-            $sql .= ' DEFAULT ' . $this->getDefaultValue($column->getAttribute('default'));
+            $sql .= ' DEFAULT ' . $this->compileDefault($column);
         }
 
         return $sql;
+    }
+
+    /**
+     * A column's default. PostgreSQL refuses 0 and 1 for a boolean column, so there they are written false and true.
+     *
+     * @param ColumnDefinition $column The column definition
+     */
+    private function compileDefault(ColumnDefinition $column): string
+    {
+        $default = $column->getAttribute('default');
+
+        if ($column->getAttribute('type') === 'boolean' && in_array($default, [true, false, 0, 1], true)) {
+            return (bool) $default ? 'true' : 'false';
+        }
+
+        return $this->getDefaultValue($default);
     }
 
     /**

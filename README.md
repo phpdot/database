@@ -112,7 +112,8 @@ final readonly class SalesReport
 Each `pool` key sizes that connection's own pool, as phpdot/pool reads it anywhere (`min`, `max`,
 `borrowTimeout`, …); it never reaches the driver. A resolution borrows inside a coroutine and is
 released when the coroutine ends; outside one (a console command, a migration) it is a dedicated
-connection. A `default` that names no connection throws a `DatabaseException` at boot. Binding the
+connection. `PHPdot\Contracts\Database\TransactionInterface` is the default connection, so a unit of work opened
+through it holds what the default connection's queries do. A `default` that names no connection throws a `DatabaseException` at boot. Binding the
 same id in the application overrides it.
 
 ### Query builder
@@ -214,7 +215,9 @@ that cannot become one, or that another migration under the path already carries
 
 `database:migrate` runs the pending migrations under the `database` path of the `phpdot/path` registry
 (`{database}/migrations`), declared by phpdot/path as `{path.base}/database`, so a new project needs
-nothing added; it migrates the default connection; `--status` lists every migration with its batch, and `--pretend` prints the SQL
+nothing added; it runs on the connection named by the `migrations` key of `config/database.php`
+(`'migrations' => 'owner'`), so the application's own user need not own the tables, and on the default one
+when the key is empty; `--status` lists every migration with its batch, and `--pretend` prints the SQL
 without changing anything.
 
 #### A package's migration
@@ -283,6 +286,8 @@ $schema->grant(['select', 'insert', 'update'], 'notes.notes', 'app');
 | Schema | `createSchema()`, `dropSchema($name, cascade: false)`, `dropSchemaIfExists()`, `hasSchema()`, `getTables($schema)`; any table name may be `schema.table` |
 | Named CHECK | `$table->check($name, $sql)`, `dropCheck($name)` |
 | Partial index, index comment | `->where($sql)` and `->comment($text)` on `index()` / `unique()` |
+| An instant | `$table->timestampTz($name, precision: 0)`: `TIMESTAMP WITH TIME ZONE`; `timestamp()` keeps no zone |
+| Index on an expression | an `Expression` as a key of `index()` / `unique()`, which then needs a name: `$table->unique(new Expression('lower(email)'), 'users_email_once')` |
 | Default expression | `->default(new Expression('uuidv7()'))` (every driver) |
 | Function | `createFunction($name, $body, returns: 'trigger', language: 'plpgsql', arguments: '', securityDefiner: false, searchPath: '', volatility: '')`, `dropFunction()`, `dropFunctionIfExists()` |
 | Trigger | `$table->trigger($name)->before('update')` / `->after('insert', 'delete')`, `->forEachStatement()`, `->when($sql)`, `->referencing(newTable: 'arrived', oldTable: 'was')`, `->execute($function)`; `dropTrigger($name)` |

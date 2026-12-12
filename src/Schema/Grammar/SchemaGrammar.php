@@ -365,6 +365,18 @@ abstract class SchemaGrammar
     }
 
     /**
+     * One key of an index: a column, or an expression where the driver is taught them.
+     *
+     * @param string|Expression $key The column name or the expression
+     *
+     * @throws SchemaException When the key is an expression and the driver is not taught those.
+     */
+    protected function wrapKey(string|Expression $key): string
+    {
+        return is_string($key) ? $this->wrapColumn($key) : throw SchemaException::unsupportedOperation('an index on an expression', static::DRIVER);
+    }
+
+    /**
      * Compile an index definition into SQL.
      *
      * @param IndexDefinition $index The index definition
@@ -376,7 +388,7 @@ abstract class SchemaGrammar
     {
         $columns = $index->getColumns();
         $columnList = is_array($columns) ? $columns : [$columns];
-        $wrappedColumns = implode(', ', array_map(fn(string $c): string => $this->wrapColumn($c), $columnList));
+        $wrappedColumns = implode(', ', array_map($this->wrapKey(...), $columnList));
 
         $name = $index->getName() ?? $this->generateIndexName($table, $columnList, $index->getType());
         $using = $index->getAlgorithm() !== '' ? ' USING ' . $index->getAlgorithm() : '';
@@ -427,13 +439,19 @@ abstract class SchemaGrammar
      * Generate an index name from the table, columns, and type.
      *
      * @param string $table The table name
-     * @param list<string> $columns The indexed columns
+     * @param list<string|Expression> $columns The indexed columns
      * @param string $type The index type
+     *
+     * @throws SchemaException When an expression is indexed: no name can be made from one.
      *
      * @return string
      */
     protected function generateIndexName(string $table, array $columns, string $type): string
     {
+        if (array_any($columns, static fn(string|Expression $column): bool => $column instanceof Expression)) {
+            throw SchemaException::incomplete('An index on an expression of ' . $table, 'it needs a name');
+        }
+
         return strtolower($this->tablePrefix . $this->bare($table) . '_' . implode('_', $columns) . '_' . $type);
     }
 
@@ -501,15 +519,15 @@ abstract class SchemaGrammar
      * @param string $type The index type; 'unique' emits a UNIQUE index
      * @param string|null $name Optional index name (auto-generated when null)
      * @param string $table The unprefixed table name
-     * @param list<string> $columns The indexed columns
+     * @param list<string|Expression> $columns The indexed columns
      * @param IndexDefinition|null $index The source index, when available (for algorithm/language)
      *
      * @return string
      */
     protected function compileCreateIndexStatement(string $type, null|string $name, string $table, array $columns, null|IndexDefinition $index = null): string
     {
+        $wrappedColumns = implode(', ', array_map($this->wrapKey(...), $columns));
         $indexName = $name ?? $this->generateIndexName($table, $columns, $type);
-        $wrappedColumns = implode(', ', array_map(fn(string $c): string => $this->wrapColumn($c), $columns));
         $unique = $type === 'unique' ? 'UNIQUE ' : '';
 
         return 'CREATE ' . $unique . 'INDEX ' . $this->wrapColumn($indexName)
@@ -522,7 +540,7 @@ abstract class SchemaGrammar
      *
      * @param IndexDefinition $index The index
      * @param string $table The unprefixed table name
-     * @param list<string> $columns The indexed columns
+     * @param list<string|Expression> $columns The indexed columns
      *
      * @throws SchemaException When the index asks for what the driver cannot do.
      *

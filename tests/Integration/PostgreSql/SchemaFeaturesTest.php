@@ -49,6 +49,36 @@ final class SchemaFeaturesTest extends PostgreSqlTestCase
     }
 
     #[Test]
+    public function aBooleanColumnTakesItsDefault(): void
+    {
+        $this->db->schema()->create('shelf.books', static function (Blueprint $table): void {
+            $table->id();
+            $table->string('title');
+            $table->boolean('lent')->default(false);
+            $table->boolean('listed')->default(true);
+            $table->integer('copies')->default(1);
+        });
+        $this->db->table('shelf.books')->insert(['title' => 'first']);
+
+        $row = $this->db->table('shelf.books')->first();
+        self::assertNotNull($row);
+        self::assertFalse($row['lent']);
+        self::assertTrue($row['listed']);
+        self::assertSame(1, $row['copies']);
+
+        $this->db->schema()->table('shelf.books', static function (Blueprint $table): void {
+            $table->boolean('signed')->default(false);
+            $table->boolean('lent')->default(true)->change();
+        });
+        $this->db->table('shelf.books')->insert(['title' => 'second']);
+
+        $row = $this->db->table('shelf.books')->where('title', 'second')->first();
+        self::assertNotNull($row);
+        self::assertFalse($row['signed']);
+        self::assertTrue($row['lent']);
+    }
+
+    #[Test]
     public function aUniqueIndexOnLiveRowsLetsADeletedRowKeepItsValue(): void
     {
         $this->db->schema()->create('shelf.books', static function (Blueprint $table): void {
@@ -94,6 +124,60 @@ final class SchemaFeaturesTest extends PostgreSqlTestCase
         });
 
         self::assertSame('', $this->indexDefinition('books_by_title'));
+    }
+
+    #[Test]
+    public function anIndexOnAnExpressionTakesTheSameTitleOnceWhateverItsLetters(): void
+    {
+        $schema = $this->db->schema();
+        $schema->create('shelf.books', static function (Blueprint $table): void {
+            $table->id();
+            $table->string('title');
+            $table->string('shelf');
+            $table->timestamp('deleted_at')->nullable();
+            $table->unique(['shelf', new Expression('lower(title)')], 'books_title_once')->where('deleted_at IS NULL')->comment('one live title on a shelf');
+        });
+        $schema->table('shelf.books', static function (Blueprint $table): void {
+            $table->index(new Expression('lower(title)'), 'books_by_lower_title');
+        });
+
+        $this->db->table('shelf.books')->insert(['shelf' => 'a', 'title' => 'First']);
+        $this->db->table('shelf.books')->insert(['shelf' => 'b', 'title' => 'FIRST']);
+
+        try {
+            $this->db->table('shelf.books')->insert(['shelf' => 'a', 'title' => 'FIRST']);
+            self::fail('the same title twice on one shelf');
+        } catch (UniqueViolationException $refused) {
+            self::assertSame('books_title_once', $refused->getConstraint());
+        }
+
+        self::assertStringContainsString('lower((title)::text)', $this->indexDefinition('books_by_lower_title'));
+        self::assertSame('one live title on a shelf', $this->indexComment('books_title_once'));
+
+        $this->expectExceptionObject(SchemaException::incomplete('An index on an expression of shelf.books', 'it needs a name'));
+
+        $schema->table('shelf.books', static function (Blueprint $table): void {
+            $table->index(new Expression('upper(title)'));
+        });
+    }
+
+    #[Test]
+    public function aTimeWithItsZoneIsTheSameInstantWhateverZoneItWasWrittenIn(): void
+    {
+        $this->db->schema()->create('shelf.loans', static function (Blueprint $table): void {
+            $table->id();
+            $table->timestampTz('lent_at')->default(new Expression('clock_timestamp()'));
+            $table->timestampTz('due_at', 3)->nullable();
+        });
+
+        self::assertSame(
+            ['due_at' => 'timestamp(3) with time zone', 'lent_at' => 'timestamp with time zone'],
+            $this->db->select("SELECT attname, format_type(atttypid, atttypmod) AS type FROM pg_attribute WHERE attrelid = 'shelf.loans'::regclass AND attname LIKE '%_at' ORDER BY attname")->pluck('type', 'attname'),
+        );
+
+        $this->db->table('shelf.loans')->insert(['lent_at' => '2026-01-01 12:00:00+03']);
+
+        self::assertTrue($this->db->selectOne("SELECT lent_at = '2026-01-01 09:00:00+00'::timestamptz AS same FROM shelf.loans")['same'] ?? null);
     }
 
     #[Test]
