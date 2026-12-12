@@ -217,6 +217,26 @@ that cannot become one, or that another migration under the path already carries
 nothing added; it migrates the default connection; `--status` lists every migration with its batch, and `--pretend` prints the SQL
 without changing anything.
 
+#### A package's migration
+
+A package that keeps rows never creates its tables: it hands the project a migration through `MigrationWriter`,
+and the project edits that file and runs it with its own. `write()` takes the migration's name and the whole file,
+and puts it in `{database}/migrations/<year>/<month>/` under the date of the moment, which is the same folder
+`database:migrate` reads. If a migration of that name (after the date) is already anywhere under the folder, it
+writes nothing and answers that file, so a second run never makes a copy and never overwrites the project's
+edits.
+
+```php
+use PHPdot\Database\Migration\MigrationWriter;
+
+$written = $writer->write('iam_keeps_its_records', $source);   // autowired; it reads the path registry
+$written->file;    // where the migration is
+$written->fresh;   // true when this call wrote it
+```
+
+phpdot/iam (`iam:migration`), phpdot/scheduler (`scheduler:migration`), phpdot/event-outbox (`events:migration`)
+and phpdot/oauth2-client (`oauth:migration`) use it.
+
 ### Beyond columns (PostgreSQL)
 
 What a migration needs besides columns, without a raw statement. PostgreSQL writes these; the
