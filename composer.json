@@ -25,6 +25,7 @@
         "phpdot/console": "^0.7",
         "phpdot/contracts": "^0.7",
         "phpdot/path": "^0.7",
+        "psr/container": "^2.0",
         "symfony/console": "^8.0"
     },
     "require-dev": {
