@@ -27,6 +27,9 @@ final readonly class ConnectionOptions
      * @param int $maxRetries Reconnection attempts (must be at least 1)
      * @param int $retryDelayMs Base delay between retries in milliseconds (must not be negative)
      * @param int $slowQueryThreshold Slow query warning threshold in milliseconds (must not be negative)
+     * @param string $connection The connection's name in config/database.php, written in its query logs
+     * @param bool $logBindings Write the bound values in query.executed too: off by default, refused in production,
+     *                          for a developer's machine only (values carry emails, hashes and tokens)
      *
      * @throws InvalidArgumentException When a numeric bound is out of range
      */
@@ -37,6 +40,8 @@ final readonly class ConnectionOptions
         public int $maxRetries = 3,
         public int $retryDelayMs = 200,
         public int $slowQueryThreshold = 100,
+        public string $connection = '',
+        public bool $logBindings = false,
     ) {
         if ($maxRetries < 1) {
             throw new InvalidArgumentException("maxRetries must be at least 1, got {$maxRetries}.");
@@ -70,6 +75,8 @@ final readonly class ConnectionOptions
             maxRetries: ConfigValue::int($block, 'maxRetries', 3),
             retryDelayMs: ConfigValue::int($block, 'retryDelayMs', 200),
             slowQueryThreshold: ConfigValue::int($block, 'slowQueryThreshold', 100),
+            connection: $connection,
+            logBindings: ConfigValue::bool($block, 'logBindings', false),
         );
     }
 }

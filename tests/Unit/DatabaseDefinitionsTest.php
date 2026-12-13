@@ -196,6 +196,48 @@ final class DatabaseDefinitionsTest extends TestCase
     }
 
     #[Test]
+    public function aQueryWithASecretBindingLeavesNoTraceOfItInTheLog(): void
+    {
+        $secret = 'ada.lovelace@example.com|$argon2id$v=19$secret-hash|tok_9f8e7d6c';
+        $writer = new RecordingWriter();
+        $connection = $this->logged(['main' => $this->sqlite('main') + ['slowQueryThreshold' => 0]], $writer);
+
+        $connection->statement('CREATE TABLE people (email TEXT)');
+        $connection->insert('INSERT INTO people (email) VALUES (?)', [$secret]);
+        $connection->update('UPDATE people SET email = ? WHERE email = ?', [$secret, $secret]);
+        $connection->select('SELECT email FROM people WHERE email = ?', [$secret]);
+
+        self::assertStringNotContainsString('secret-hash', (string) json_encode($writer->records));
+        self::assertStringNotContainsString('example.com', (string) json_encode($writer->records));
+
+        $contexts = array_map(static fn(array $record): mixed => $record['context'] ?? null, array_filter($writer->records, static fn(array $record): bool => ($record['message'] ?? null) === 'query.executed'));
+        $selects = array_values(array_filter($contexts, static fn(mixed $context): bool => is_array($context) && ($context['query'] ?? null) === 'SELECT email FROM people WHERE email = ?'));
+        self::assertCount(1, $selects);
+        $context = $selects[0];
+        self::assertSame('SELECT email FROM people WHERE email = ?', $context['query']);
+        self::assertSame('main', $context['connection'] ?? null);
+        self::assertSame(1, $context['rows'] ?? null);
+        self::assertArrayHasKey('time_ms', $context);
+        self::assertArrayNotHasKey('bindings', $context);
+    }
+
+    #[Test]
+    public function boundValuesAreLoggedOnlyByOptInAndNeverInProduction(): void
+    {
+        $writer = new RecordingWriter();
+        $connection = $this->logged(['main' => $this->sqlite('main') + ['logBindings' => true]], $writer);
+
+        $connection->select('SELECT ? AS shown', ['opted-in-value']);
+
+        self::assertStringContainsString('opted-in-value', (string) json_encode($writer->records), 'a developer turned it on for this connection');
+
+        $this->expectException(DatabaseException::class);
+        $this->expectExceptionMessage("turns on 'logBindings' for the connection 'main' in production");
+
+        DatabaseDefinitions::definitions(new Configuration($this->dir . '/config', 'production'), self::manifest());
+    }
+
+    #[Test]
     public function aFeatureAsksForANamedConnectionByItsId(): void
     {
         $database = new DatabaseConfig(default: 'main', connections: ['main' => $this->sqlite('main'), 'owner' => $this->sqlite('owner')]);
@@ -259,6 +301,27 @@ final class DatabaseDefinitionsTest extends TestCase
         $builder->addDefinitions(DatabaseDefinitions::definitions($config, self::manifest()));
 
         return $builder->build();
+    }
+
+    /**
+     * The default connection of these connections, logging to the writer through the application's tracer.
+     *
+     * @param array<string, array<string, mixed>> $connections
+     */
+    private function logged(array $connections, RecordingWriter $writer): DatabaseConnection
+    {
+        $this->database('main', $connections);
+        $config = $this->config();
+        $builder = new ContainerBuilder();
+        $builder->addDefinitions([
+            Configuration::class => $config,
+            TracerInterface::class => new CoreTracer(new ScopeManager(new ArrayContextProvider()), $writer),
+        ]);
+        $builder->addDefinitions(DatabaseDefinitions::definitions($config, self::manifest()));
+        $connection = $builder->build()->get(DatabaseConnection::class);
+        self::assertInstanceOf(DatabaseConnection::class, $connection);
+
+        return $connection;
     }
 
     private function config(): Configuration

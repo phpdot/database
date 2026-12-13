@@ -287,7 +287,7 @@ final class DatabaseConnection implements TransactionInterface
                  */
                 $rows = $result->fetchAllAssociative();
                 $time = (microtime(true) - $start) * 1000;
-                $this->logQuery($sql, $bindings, $time);
+                $this->logQuery($sql, $bindings, $time, count($rows));
 
                 return new ResultSet($rows);
             });
@@ -381,9 +381,9 @@ final class DatabaseConnection implements TransactionInterface
              * @var bool
              */
             return $this->runOnWrite(function (DbalConnection $conn) use ($sql, $bindings, $start): bool {
-                $conn->executeStatement($sql, $bindings, $this->paramTypes($bindings));
+                $rows = $conn->executeStatement($sql, $bindings, $this->paramTypes($bindings));
                 $time = (microtime(true) - $start) * 1000;
-                $this->logQuery($sql, $bindings, $time);
+                $this->logQuery($sql, $bindings, $time, (int) $rows);
 
                 return true;
             });
@@ -419,7 +419,7 @@ final class DatabaseConnection implements TransactionInterface
             return $this->runOnWrite(function (DbalConnection $conn) use ($sql, $bindings, $start): int {
                 $affected = $conn->executeStatement($sql, $bindings, $this->paramTypes($bindings));
                 $time = (microtime(true) - $start) * 1000;
-                $this->logQuery($sql, $bindings, $time);
+                $this->logQuery($sql, $bindings, $time, (int) $affected);
 
                 return (int) $affected;
             });
@@ -454,9 +454,9 @@ final class DatabaseConnection implements TransactionInterface
              * @var bool
              */
             return $this->runOnWrite(function (DbalConnection $conn) use ($sql, $start): bool {
-                $conn->executeStatement($sql);
+                $rows = $conn->executeStatement($sql);
                 $time = (microtime(true) - $start) * 1000;
-                $this->logQuery($sql, [], $time);
+                $this->logQuery($sql, [], $time, (int) $rows);
 
                 return true;
             });
@@ -543,7 +543,7 @@ final class DatabaseConnection implements TransactionInterface
                 }
 
                 $time = (microtime(true) - $start) * 1000;
-                $this->logQuery($sql, $bindings, $time);
+                $this->logQuery($sql, $bindings, $time, 1);
 
                 return $id;
             });
@@ -1168,15 +1168,18 @@ final class DatabaseConnection implements TransactionInterface
     }
 
     /**
-     * Log a query execution.
+     * Log a query execution: its shape only (the SQL with its placeholders, the connection, the time, the rows), never
+     * the bound values, which carry emails, password hashes and tokens. The values are written only when the
+     * connection's `logBindings` is on, which the provider refuses in production.
      *
      * @param string $sql The SQL query
-     * @param array<int<0, max>|string, mixed> $bindings Parameter bindings
+     * @param array<int<0, max>|string, mixed> $bindings Parameter bindings, kept in the opt-in query log only
      * @param float $timeMs Execution time in milliseconds
+     * @param int $rows The rows read or changed
      *
      * @return void
      */
-    private function logQuery(string $sql, array $bindings, float $timeMs): void
+    private function logQuery(string $sql, array $bindings, float $timeMs, int $rows): void
     {
         if ($this->queryLogEnabled) {
             $this->queryLog[] = ['query' => $sql, 'bindings' => $bindings, 'time' => $timeMs];
@@ -1186,17 +1189,18 @@ final class DatabaseConnection implements TransactionInterface
             }
         }
 
-        $this->tracer?->channel(self::CHANNEL)->debug('query.executed', [
+        $options = $this->config->options();
+        $shape = [
             'query' => $sql,
-            'bindings' => $bindings,
+            'connection' => $options->connection,
             'time_ms' => $timeMs,
-        ]);
+            'rows' => $rows,
+        ];
 
-        if ($timeMs > $this->config->options()->slowQueryThreshold) {
-            $this->tracer?->channel(self::CHANNEL)->warning('query.slow', [
-                'query' => $sql,
-                'time_ms' => $timeMs,
-            ]);
+        $this->tracer?->channel(self::CHANNEL)->debug('query.executed', $options->logBindings ? [...$shape, 'bindings' => $bindings] : $shape);
+
+        if ($timeMs > $options->slowQueryThreshold) {
+            $this->tracer?->channel(self::CHANNEL)->warning('query.slow', $shape);
         }
     }
 

@@ -114,7 +114,10 @@ same id in the application overrides it.
 
 Every connection logs to the application's `PHPdot\Contracts\Logs\TracerInterface` when one is bound, on the
 channel `database`: `query.executed` (debug), `query.slow` (warning, above the connection's
-`slowQueryThreshold` in ms) and `replica.unreachable` (warning). Without a tracer it logs nothing.
+`slowQueryThreshold` in ms) and `replica.unreachable` (warning). Without a tracer it logs nothing. A query is logged
+by its shape only: the SQL with its placeholders, the connection's name, the time and the rows read or changed; never
+the bound values, which carry emails, password hashes and tokens. A connection's `'logBindings' => true` adds them to
+`query.executed` on a developer's machine; it is off by default, and in production the boot refuses it.
 
 `migrations` names the connection `database:migrate` runs on (empty: the default) and `migrationsTable` the table
 that records what ran (default `migrations`). A driver with no grammar (`mysql`, `pgsql`, `sqlite`) is refused,

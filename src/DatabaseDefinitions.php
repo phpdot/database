@@ -60,6 +60,12 @@ final class DatabaseDefinitions implements DefinitionsProviderInterface
             throw new DatabaseException("config/database.php names '{$migrations}' as its migrations connection and defines no connection by that name.");
         }
 
+        foreach ($database->connections as $name => $block) {
+            if (($block['logBindings'] ?? false) === true && $config->environment() === 'production') {
+                throw new DatabaseException("config/database.php turns on 'logBindings' for the connection '{$name}' in production, where bound values (emails, hashes, tokens) must never reach the logs.");
+            }
+        }
+
         $factory = new ConnectionFactory();
         $definitions = [];
 
