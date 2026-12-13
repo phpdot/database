@@ -24,6 +24,7 @@ use Doctrine\DBAL\Exception\RetryableException as DbalRetryableException;
 use Doctrine\DBAL\ParameterType;
 use PDO;
 use PHPdot\Contracts\Database\TransactionInterface;
+use PHPdot\Contracts\Logs\TracerInterface;
 use PHPdot\Database\Connection\ConnectionConfig;
 use PHPdot\Database\Exception\ConnectionException;
 use PHPdot\Database\Exception\DatabaseException;
@@ -39,8 +40,6 @@ use PHPdot\Database\Schema\Grammar\MySqlSchemaGrammar;
 use PHPdot\Database\Schema\Grammar\PostgresSchemaGrammar;
 use PHPdot\Database\Schema\Grammar\SqliteSchemaGrammar;
 use PHPdot\Database\Schema\SchemaBuilder;
-use Psr\Log\LoggerInterface;
-use Psr\Log\NullLogger;
 use Throwable;
 
 final class DatabaseConnection implements TransactionInterface
@@ -73,21 +72,18 @@ final class DatabaseConnection implements TransactionInterface
      */
     private array $queryLog = [];
 
-    private readonly LoggerInterface $logger;
-
     private readonly Grammar $grammar;
 
     /**
      * Open a lazy connection for the given driver configuration.
      *
      * @param ConnectionConfig $config Database configuration
-     * @param LoggerInterface $logger PSR-3 logger instance
+     * @param TracerInterface|null $tracer Where queries, slow queries and an unreachable replica are logged; null logs nothing
      */
     public function __construct(
         private readonly ConnectionConfig $config,
-        null|LoggerInterface $logger = null,
+        private readonly null|TracerInterface $tracer = null,
     ) {
-        $this->logger = $logger ?? new NullLogger();
         $this->grammar = $this->createGrammar();
     }
 
@@ -856,7 +852,7 @@ final class DatabaseConnection implements TransactionInterface
             'mysql' => new MySqlSchemaGrammar(),
             'pgsql' => new PostgresSchemaGrammar(),
             'sqlite' => new SqliteSchemaGrammar(),
-            default => new MySqlSchemaGrammar(),
+            default => throw new ConnectionException("No schema grammar for the driver '{$this->config->driver()}'."),
         };
         $schemaGrammar->setTablePrefix($this->config->options()->prefix);
 
@@ -967,7 +963,7 @@ final class DatabaseConnection implements TransactionInterface
             $this->readDbal->getNativeConnection();
             $this->readConnected = true;
         } catch (DbalException $e) {
-            $this->logger->warning('replica.unreachable', [
+            $this->tracer?->channel(self::CHANNEL)->warning('replica.unreachable', [
                 'outcome' => 'primary_used',
                 'host' => $params['host'] ?? '',
                 'error' => $e->getMessage(),
@@ -1113,6 +1109,11 @@ final class DatabaseConnection implements TransactionInterface
      *
      * @var list<int>
      */
+    /**
+     * The tracer channel every line of this connection is written on.
+     */
+    private const string CHANNEL = 'database';
+
     private const array LOST_CONNECTION_CODES = [
         2013, // MySQL: lost connection to server during query
         2055, // MySQL: lost connection to server, system error
@@ -1185,14 +1186,14 @@ final class DatabaseConnection implements TransactionInterface
             }
         }
 
-        $this->logger->debug('query.executed', [
+        $this->tracer?->channel(self::CHANNEL)->debug('query.executed', [
             'query' => $sql,
             'bindings' => $bindings,
             'time_ms' => $timeMs,
         ]);
 
         if ($timeMs > $this->config->options()->slowQueryThreshold) {
-            $this->logger->warning('query.slow', [
+            $this->tracer?->channel(self::CHANNEL)->warning('query.slow', [
                 'query' => $sql,
                 'time_ms' => $timeMs,
             ]);
@@ -1210,7 +1211,7 @@ final class DatabaseConnection implements TransactionInterface
             'mysql' => new MySqlGrammar(),
             'pgsql' => new PostgresGrammar(),
             'sqlite' => new SqliteGrammar(),
-            default => new MySqlGrammar(),
+            default => throw new ConnectionException("No query grammar for the driver '{$this->config->driver()}'."),
         };
         $grammar->setTablePrefix($this->config->options()->prefix);
 

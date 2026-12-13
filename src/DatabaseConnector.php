@@ -21,34 +21,29 @@ declare(strict_types=1);
 
 namespace PHPdot\Database;
 
+use PHPdot\Contracts\Logs\TracerInterface;
 use PHPdot\Contracts\Pool\ConnectorInterface;
 use PHPdot\Database\Connection\ConnectionConfig;
-use Psr\Log\LoggerInterface;
-use Psr\Log\NullLogger;
 
 final class DatabaseConnector implements ConnectorInterface
 {
-    private readonly LoggerInterface $logger;
-
     /**
-     * Wire the connector to a resolved config and optional logger.
+     * Wire the connector to a resolved config and the tracer its connections log to.
      *
      * @param ConnectionConfig $config The resolved connection configuration to pool
-     * @param LoggerInterface|null $logger PSR-3 logger, or null for a NullLogger
+     * @param TracerInterface|null $tracer Where each connection logs; null logs nothing
      */
     public function __construct(
         private readonly ConnectionConfig $config,
-        null|LoggerInterface $logger = null,
-    ) {
-        $this->logger = $logger ?? new NullLogger();
-    }
+        private readonly null|TracerInterface $tracer = null,
+    ) {}
 
     /**
      * Build a fresh `DatabaseConnection`, ensuring it is connected before handing back.
      */
     public function connect(): object
     {
-        $connection = new DatabaseConnection($this->config, $this->logger);
+        $connection = new DatabaseConnection($this->config, $this->tracer);
         $connection->ensureConnected();
 
         return $connection;

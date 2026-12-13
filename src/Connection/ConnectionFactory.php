@@ -15,13 +15,12 @@ declare(strict_types=1);
 namespace PHPdot\Database\Connection;
 
 use InvalidArgumentException;
+use PHPdot\Contracts\Logs\TracerInterface;
 use PHPdot\Database\Connection\MySql\MySqlConfig;
 use PHPdot\Database\Connection\Postgres\PostgresConfig;
 use PHPdot\Database\Connection\Sqlite\SqliteConfig;
 use PHPdot\Database\DatabaseConnection;
 use PHPdot\Database\DatabaseConnector;
-use Psr\Log\LoggerInterface;
-use Psr\Log\NullLogger;
 
 final class ConnectionFactory
 {
@@ -73,13 +72,13 @@ final class ConnectionFactory
      *
      * @param string $name The connection name
      * @param array<string, mixed> $block A parameter block whose 'driver' key selects the engine
-     * @param LoggerInterface $logger
+     * @param TracerInterface|null $tracer
      *
      * @return DatabaseConnection
      */
-    public function connection(string $name, array $block, LoggerInterface $logger = new NullLogger()): DatabaseConnection
+    public function connection(string $name, array $block, null|TracerInterface $tracer = null): DatabaseConnection
     {
-        return new DatabaseConnection($this->config($name, $block), $logger);
+        return new DatabaseConnection($this->config($name, $block), $tracer);
     }
 
     /**
@@ -87,12 +86,12 @@ final class ConnectionFactory
      *
      * @param string $name The connection name
      * @param array<string, mixed> $block A parameter block whose 'driver' key selects the engine
-     * @param LoggerInterface $logger
+     * @param TracerInterface|null $tracer
      *
      * @return DatabaseConnector
      */
-    public function connector(string $name, array $block, LoggerInterface $logger = new NullLogger()): DatabaseConnector
+    public function connector(string $name, array $block, null|TracerInterface $tracer = null): DatabaseConnector
     {
-        return new DatabaseConnector($this->config($name, $block), $logger);
+        return new DatabaseConnector($this->config($name, $block), $tracer);
     }
 }

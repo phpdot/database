@@ -6,10 +6,12 @@ namespace PHPdot\Database\Tests\Unit;
 
 use PHPdot\Config\Configuration;
 use PHPdot\Container\ContainerBuilder;
+use PHPdot\Container\Context\ArrayContextProvider;
 use PHPdot\Container\Definition\ScopedDefinition;
 use PHPdot\Container\Scope;
 use PHPdot\Container\ScopedContainer;
 use PHPdot\Contracts\Database\TransactionInterface;
+use PHPdot\Contracts\Logs\TracerInterface;
 use PHPdot\Contracts\Package\ManifestInterface;
 use PHPdot\Database\DatabaseConnection;
 use PHPdot\Database\DatabaseConnector;
@@ -18,6 +20,9 @@ use PHPdot\Database\Exception\DatabaseException;
 use PHPdot\Database\Migration\MigrationRepository;
 use PHPdot\Database\Migration\Migrator;
 use PHPdot\Database\Tests\Fixtures\Injected\ReportsReader;
+use PHPdot\Database\Tests\Fixtures\RecordingWriter;
+use PHPdot\Logs\CoreTracer;
+use PHPdot\Logs\ScopeManager;
 use PHPdot\Package\PackageManager;
 use PHPdot\Pool\PoolConfig;
 use PHPdot\Pool\PoolRegistry;
@@ -150,6 +155,46 @@ final class DatabaseDefinitionsTest extends TestCase
     }
 
     #[Test]
+    public function theMigratorRecordsInTheBoundRepositoryOnTheTableTheConfigNames(): void
+    {
+        $this->database('main', ['main' => $this->sqlite('main')], '', 'schema_runs');
+        $container = $this->container();
+        $migrator = $container->get(Migrator::class);
+        $repository = $container->get(MigrationRepository::class);
+        self::assertInstanceOf(Migrator::class, $migrator);
+        self::assertInstanceOf(MigrationRepository::class, $repository);
+
+        self::assertSame($repository, new ReflectionProperty(Migrator::class, 'repository')->getValue($migrator), 'the migrator uses the repository the container binds');
+
+        $repository->createRepository();
+        $connection = $container->get(DatabaseConnection::class);
+        self::assertInstanceOf(DatabaseConnection::class, $connection);
+        self::assertSame([['name' => 'schema_runs']], $connection->select("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")->toArray());
+    }
+
+    #[Test]
+    public function everyConnectionLogsItsQueriesToTheApplicationsTracerOnTheDatabaseChannel(): void
+    {
+        $this->database('main', ['main' => $this->sqlite('main') + ['slowQueryThreshold' => 0]]);
+        $writer = new RecordingWriter();
+        $config = $this->config();
+        $builder = new ContainerBuilder();
+        $builder->addDefinitions([
+            Configuration::class => $config,
+            TracerInterface::class => new CoreTracer(new ScopeManager(new ArrayContextProvider()), $writer),
+        ]);
+        $builder->addDefinitions(DatabaseDefinitions::definitions($config, self::manifest()));
+        $connection = $builder->build()->get(DatabaseConnection::class);
+        self::assertInstanceOf(DatabaseConnection::class, $connection);
+
+        $connection->select('SELECT 1 AS one');
+        $lines = array_map(static fn(array $record): array => [$record['channel'] ?? null, $record['level'] ?? null, $record['message'] ?? null], $writer->records);
+
+        self::assertContains(['database', 'debug', 'query.executed'], $lines);
+        self::assertContains(['database', 'warning', 'query.slow'], $lines);
+    }
+
+    #[Test]
     public function aMigrationsConnectionThatIsNotDefinedIsRefused(): void
     {
         $this->database('main', ['main' => $this->sqlite('main')], 'missing');
@@ -221,9 +266,9 @@ final class DatabaseDefinitionsTest extends TestCase
     /**
      * @param array<string, array<string, mixed>> $connections
      */
-    private function database(string $default, array $connections, string $migrations = ''): void
+    private function database(string $default, array $connections, string $migrations = '', string $migrationsTable = 'migrations'): void
     {
-        file_put_contents($this->dir . '/config/database.php', '<?php return ' . var_export(['default' => $default, 'connections' => $connections, 'migrations' => $migrations], true) . ';');
+        file_put_contents($this->dir . '/config/database.php', '<?php return ' . var_export(['default' => $default, 'connections' => $connections, 'migrations' => $migrations, 'migrationsTable' => $migrationsTable], true) . ';');
     }
 
     /**

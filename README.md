@@ -20,19 +20,15 @@ driver-specific grammars.
 | Requirement | Constraint |
 |---|---|
 | PHP | `>= 8.5` |
-| `ext-swoole` | `>= 6.2` (through `phpdot/pool`) |
 | `doctrine/dbal` | `^4.4` |
-| `phpdot/config` | `^0.7` |
 | `phpdot/console` | `^0.7` |
 | `phpdot/contracts` | `^0.7` |
-| `phpdot/package` | `^0.7` |
 | `phpdot/path` | `^0.7` |
-| `phpdot/pool` | `^0.7` |
-| `psr/log` | `^3.0` |
 | `symfony/console` | `^8.0` |
 
-The package needs `phpdot/pool` and `ext-swoole`: every connection an application resolves is pooled
-(below), so it does not install without them. Bring the PDO driver for your engine (`pdo_mysql`,
+`phpdot/pool` (with `ext-swoole`) is a suggestion: in an application every connection is pooled (below), and
+without phpdot/pool the boot stops saying so; a connection per request is never chosen silently. Standalone,
+`new DatabaseConnection($config)` works without it. Bring the PDO driver for your engine (`pdo_mysql`,
 `pdo_pgsql`, or `pdo_sqlite`). `phpdot/console` and
 `phpdot/path` serve the `database:migrate` command, and `phpdot/path` brings `phpdot/container` with it. The
 `#[Config('database')]` attribute on `DatabaseConfig` stays inert until a phpdot application reflects it.
@@ -115,6 +111,14 @@ released when the coroutine ends; outside one (a console command, a migration) i
 connection. `PHPdot\Contracts\Database\TransactionInterface` is the default connection, so a unit of work opened
 through it holds what the default connection's queries do. A `default` that names no connection throws a `DatabaseException` at boot. Binding the
 same id in the application overrides it.
+
+Every connection logs to the application's `PHPdot\Contracts\Logs\TracerInterface` when one is bound, on the
+channel `database`: `query.executed` (debug), `query.slow` (warning, above the connection's
+`slowQueryThreshold` in ms) and `replica.unreachable` (warning). Without a tracer it logs nothing.
+
+`migrations` names the connection `database:migrate` runs on (empty: the default) and `migrationsTable` the table
+that records what ran (default `migrations`). A driver with no grammar (`mysql`, `pgsql`, `sqlite`) is refused,
+never treated as MySQL.
 
 ### Query builder
 

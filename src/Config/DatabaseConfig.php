@@ -27,6 +27,7 @@ final readonly class DatabaseConfig
      * @param string $default The name of the connection used when none is specified
      * @param array<string, array<string, mixed>> $connections Named driver-tagged parameter blocks
      * @param string $migrations The name of the connection database:migrate runs on; empty for the default
+     * @param string $migrationsTable The table that records which migrations ran
      */
     public function __construct(
         public string $default = 'default',
@@ -42,6 +43,7 @@ final readonly class DatabaseConfig
             ],
         ],
         public string $migrations = '',
+        public string $migrationsTable = 'migrations',
     ) {}
 
     /**

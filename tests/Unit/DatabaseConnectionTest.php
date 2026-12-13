@@ -8,9 +8,11 @@ use PDO;
 use PHPdot\Database\Connection\ConnectionOptions;
 use PHPdot\Database\Connection\Sqlite\SqliteConfig;
 use PHPdot\Database\DatabaseConnection;
+use PHPdot\Database\Exception\ConnectionException;
 use PHPdot\Database\Exception\QueryException;
 use PHPdot\Database\Query\Expression;
 use PHPdot\Database\Result\ResultSet;
+use PHPdot\Database\Tests\Fixtures\UnknownDriverConfig;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -461,5 +463,14 @@ final class DatabaseConnectionTest extends TestCase
         $conn = new DatabaseConnection(new SqliteConfig(database: ':memory:'));
 
         self::assertFalse($conn->ping());
+    }
+
+    #[Test]
+    public function aDriverWithoutAGrammarIsRefusedNotTreatedAsMysql(): void
+    {
+        $this->expectException(ConnectionException::class);
+        $this->expectExceptionMessage("No query grammar for the driver 'oracle'.");
+
+        new DatabaseConnection(new UnknownDriverConfig());
     }
 }

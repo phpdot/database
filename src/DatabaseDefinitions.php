@@ -21,6 +21,7 @@ use function PHPdot\Container\scoped;
 
 use PHPdot\Contracts\Config\ConfigurationInterface;
 use PHPdot\Contracts\Database\TransactionInterface;
+use PHPdot\Contracts\Logs\TracerInterface;
 use PHPdot\Contracts\Package\Definitions;
 use PHPdot\Contracts\Package\DefinitionsProviderInterface;
 use PHPdot\Contracts\Package\ManifestInterface;
@@ -39,10 +40,14 @@ use Psr\Container\ContainerInterface;
 final class DatabaseDefinitions implements DefinitionsProviderInterface
 {
     /**
-     * @throws DatabaseException When the default or the migrations connection is not among the connections
+     * @throws DatabaseException When phpdot/pool is absent, or the default or the migrations connection is not among the connections
      */
     public static function definitions(ConfigurationInterface $config, ManifestInterface $manifest): array
     {
+        if (!function_exists('PHPdot\\Pool\\pooled')) {
+            throw new DatabaseException('phpdot/database pools every connection: install phpdot/pool. A connection per request is never chosen silently.');
+        }
+
         $database = $config->dto('database', DatabaseConfig::class);
 
         if (!$database->has($database->default)) {
@@ -61,21 +66,44 @@ final class DatabaseDefinitions implements DefinitionsProviderInterface
         foreach ($database->connections as $name => $block) {
             $definitions[self::id($name, $database->default)] = pooled('database.' . $name, new ConnectorFactory(
                 $block,
-                static fn(array $connection): DatabaseConnector => $factory->connector($name, $connection),
+                static fn(array $connection, ContainerInterface $c): DatabaseConnector => $factory->connector($name, $connection, self::tracer($c)),
             ));
         }
 
         $owner = self::id($migrations, $database->default);
 
         $definitions[TransactionInterface::class] = scoped(static fn(ContainerInterface $c): TransactionInterface => self::connection($c, DatabaseConnection::class));
-        $definitions[MigrationRepository::class] = scoped(static fn(ContainerInterface $c): MigrationRepository => new MigrationRepository(self::connection($c, $owner)));
-        $definitions[Migrator::class] = scoped(static function (ContainerInterface $c) use ($owner): Migrator {
-            $connection = self::connection($c, $owner);
-
-            return new Migrator($connection, new MigrationRepository($connection));
-        });
+        $table = $database->migrationsTable;
+        $definitions[MigrationRepository::class] = scoped(static fn(ContainerInterface $c): MigrationRepository => new MigrationRepository(self::connection($c, $owner), $table));
+        $definitions[Migrator::class] = scoped(static fn(ContainerInterface $c): Migrator => new Migrator(self::connection($c, $owner), self::repository($c)));
 
         return $definitions;
+    }
+
+    /**
+     * The application's tracer, when one is installed: every connection logs its queries there.
+     */
+    private static function tracer(ContainerInterface $container): null|TracerInterface
+    {
+        if (!$container->has(TracerInterface::class)) {
+            return null;
+        }
+
+        $tracer = $container->get(TracerInterface::class);
+
+        return $tracer instanceof TracerInterface ? $tracer : null;
+    }
+
+    /**
+     * @throws DatabaseException When the entry is not the migration repository
+     */
+    private static function repository(ContainerInterface $container): MigrationRepository
+    {
+        $repository = $container->get(MigrationRepository::class);
+
+        return $repository instanceof MigrationRepository
+            ? $repository
+            : throw new DatabaseException('The container entry ' . MigrationRepository::class . ' is not the migration repository.');
     }
 
     /**
