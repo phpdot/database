@@ -64,13 +64,13 @@ final class DatabaseDefinitions implements DefinitionsProviderInterface
         $definitions = [];
 
         foreach ($database->connections as $name => $block) {
-            $definitions[self::id($name, $database->default)] = pooled('database.' . $name, new ConnectorFactory(
+            $definitions[$database->id($name)] = pooled('database.' . $name, new ConnectorFactory(
                 $block,
                 static fn(array $connection, ContainerInterface $c): DatabaseConnector => $factory->connector($name, $connection, self::tracer($c)),
             ));
         }
 
-        $owner = self::id($migrations, $database->default);
+        $owner = $database->id($migrations);
 
         $definitions[TransactionInterface::class] = scoped(static fn(ContainerInterface $c): TransactionInterface => self::connection($c, DatabaseConnection::class));
         $table = $database->migrationsTable;
@@ -116,18 +116,5 @@ final class DatabaseDefinitions implements DefinitionsProviderInterface
         return $connection instanceof DatabaseConnection
             ? $connection
             : throw new DatabaseException("The container entry '{$id}' is not a database connection.");
-    }
-
-    /**
-     * The id a named connection resolves by: the default as the class itself, every other by name.
-     *
-     * @param string $name The connection's name in config/database.php
-     * @param string $default The default connection's name
-     *
-     * @return string
-     */
-    private static function id(string $name, string $default): string
-    {
-        return $name === $default ? DatabaseConnection::class : 'db.' . $name;
     }
 }

@@ -17,6 +17,8 @@ declare(strict_types=1);
 namespace PHPdot\Database\Config;
 
 use PHPdot\Container\Attribute\Config;
+use PHPdot\Database\DatabaseConnection;
+use PHPdot\Database\Exception\DatabaseException;
 
 #[Config('database')]
 final readonly class DatabaseConfig
@@ -56,6 +58,27 @@ final readonly class DatabaseConfig
     public function has(string $name): bool
     {
         return isset($this->connections[$name]);
+    }
+
+    /**
+     * The container id a feature asks for to get a named connection: the default's is DatabaseConnection itself,
+     * every other `db.<name>`.
+     *
+     * @param string|null $name The connection's name; null for the default
+     *
+     * @throws DatabaseException When no connection has the name
+     *
+     * @return string
+     */
+    public function id(string|null $name): string
+    {
+        $name ??= $this->default;
+
+        if (!$this->has($name)) {
+            throw new DatabaseException("config/database.php defines no connection named '{$name}'; it defines: " . implode(', ', $this->names()) . '.');
+        }
+
+        return $name === $this->default ? DatabaseConnection::class : 'db.' . $name;
     }
 
     /**

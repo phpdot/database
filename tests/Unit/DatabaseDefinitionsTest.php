@@ -13,6 +13,7 @@ use PHPdot\Container\ScopedContainer;
 use PHPdot\Contracts\Database\TransactionInterface;
 use PHPdot\Contracts\Logs\TracerInterface;
 use PHPdot\Contracts\Package\ManifestInterface;
+use PHPdot\Database\Config\DatabaseConfig;
 use PHPdot\Database\DatabaseConnection;
 use PHPdot\Database\DatabaseConnector;
 use PHPdot\Database\DatabaseDefinitions;
@@ -192,6 +193,20 @@ final class DatabaseDefinitionsTest extends TestCase
 
         self::assertContains(['database', 'debug', 'query.executed'], $lines);
         self::assertContains(['database', 'warning', 'query.slow'], $lines);
+    }
+
+    #[Test]
+    public function aFeatureAsksForANamedConnectionByItsId(): void
+    {
+        $database = new DatabaseConfig(default: 'main', connections: ['main' => $this->sqlite('main'), 'owner' => $this->sqlite('owner')]);
+
+        self::assertSame(DatabaseConnection::class, $database->id(null));
+        self::assertSame(DatabaseConnection::class, $database->id('main'), 'naming the default is the default');
+        self::assertSame('db.owner', $database->id('owner'));
+
+        $this->expectException(DatabaseException::class);
+        $this->expectExceptionMessage("defines no connection named 'gone'; it defines: main, owner.");
+        $database->id('gone');
     }
 
     #[Test]
