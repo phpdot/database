@@ -17,18 +17,18 @@ declare(strict_types=1);
 
 namespace PHPdot\Database;
 
-use PHPdot\Config\Configuration;
-
 use function PHPdot\Container\scoped;
 
+use PHPdot\Contracts\Config\ConfigurationInterface;
 use PHPdot\Contracts\Database\TransactionInterface;
+use PHPdot\Contracts\Package\Definitions;
+use PHPdot\Contracts\Package\DefinitionsProviderInterface;
+use PHPdot\Contracts\Package\ManifestInterface;
 use PHPdot\Database\Config\DatabaseConfig;
 use PHPdot\Database\Connection\ConnectionFactory;
 use PHPdot\Database\Exception\DatabaseException;
 use PHPdot\Database\Migration\MigrationRepository;
 use PHPdot\Database\Migration\Migrator;
-use PHPdot\Package\Attribute\Definitions;
-use PHPdot\Package\Contract\DefinitionsProvider;
 use PHPdot\Pool\ConnectorFactory;
 
 use function PHPdot\Pool\pooled;
@@ -36,12 +36,12 @@ use function PHPdot\Pool\pooled;
 use Psr\Container\ContainerInterface;
 
 #[Definitions]
-final class DatabaseDefinitions implements DefinitionsProvider
+final class DatabaseDefinitions implements DefinitionsProviderInterface
 {
     /**
      * @throws DatabaseException When the default or the migrations connection is not among the connections
      */
-    public static function definitions(Configuration $config): array
+    public static function definitions(ConfigurationInterface $config, ManifestInterface $manifest): array
     {
         $database = $config->dto('database', DatabaseConfig::class);
 

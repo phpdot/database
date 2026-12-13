@@ -10,6 +10,7 @@ use PHPdot\Container\Definition\ScopedDefinition;
 use PHPdot\Container\Scope;
 use PHPdot\Container\ScopedContainer;
 use PHPdot\Contracts\Database\TransactionInterface;
+use PHPdot\Contracts\Package\ManifestInterface;
 use PHPdot\Database\DatabaseConnection;
 use PHPdot\Database\DatabaseConnector;
 use PHPdot\Database\DatabaseDefinitions;
@@ -17,6 +18,7 @@ use PHPdot\Database\Exception\DatabaseException;
 use PHPdot\Database\Migration\MigrationRepository;
 use PHPdot\Database\Migration\Migrator;
 use PHPdot\Database\Tests\Fixtures\Injected\ReportsReader;
+use PHPdot\Package\PackageManager;
 use PHPdot\Pool\PoolConfig;
 use PHPdot\Pool\PoolRegistry;
 use PHPUnit\Framework\Attributes\Test;
@@ -45,7 +47,7 @@ final class DatabaseDefinitionsTest extends TestCase
     {
         $this->database('main', ['main' => $this->sqlite('main'), 'reports' => $this->sqlite('reports'), 'audit' => $this->sqlite('audit')]);
 
-        $definitions = DatabaseDefinitions::definitions($this->config());
+        $definitions = DatabaseDefinitions::definitions($this->config(), self::manifest());
 
         self::assertSame(
             [DatabaseConnection::class, 'db.reports', 'db.audit', TransactionInterface::class, MigrationRepository::class, Migrator::class],
@@ -155,7 +157,7 @@ final class DatabaseDefinitionsTest extends TestCase
         $this->expectException(DatabaseException::class);
         $this->expectExceptionMessage("'missing' as its migrations connection");
 
-        DatabaseDefinitions::definitions($this->config());
+        DatabaseDefinitions::definitions($this->config(), self::manifest());
     }
 
     #[Test]
@@ -166,7 +168,7 @@ final class DatabaseDefinitionsTest extends TestCase
         $this->expectException(DatabaseException::class);
         $this->expectExceptionMessage("'missing'");
 
-        DatabaseDefinitions::definitions($this->config());
+        DatabaseDefinitions::definitions($this->config(), self::manifest());
     }
 
     #[Test]
@@ -178,8 +180,8 @@ final class DatabaseDefinitionsTest extends TestCase
 
         $builder = new ContainerBuilder();
         $builder->addDefinitions([Configuration::class => $config]);
-        $builder->addDefinitions(DatabaseDefinitions::definitions($config));
-        $builder->addDefinitions(['db.reports' => DatabaseDefinitions::definitions($this->configWith('mine', ['mine' => $mine]))[DatabaseConnection::class]]);
+        $builder->addDefinitions(DatabaseDefinitions::definitions($config, self::manifest()));
+        $builder->addDefinitions(['db.reports' => DatabaseDefinitions::definitions($this->configWith('mine', ['mine' => $mine]), self::manifest())[DatabaseConnection::class]]);
         $container = $builder->build();
 
         $reports = $container->get('db.reports');
@@ -194,7 +196,7 @@ final class DatabaseDefinitionsTest extends TestCase
         $config = $this->config();
         $builder = new ContainerBuilder();
         $builder->addDefinitions([Configuration::class => $config]);
-        $builder->addDefinitions(DatabaseDefinitions::definitions($config));
+        $builder->addDefinitions(DatabaseDefinitions::definitions($config, self::manifest()));
 
         return $builder->build();
     }
@@ -230,5 +232,13 @@ final class DatabaseDefinitionsTest extends TestCase
     private function sqlite(string $name): array
     {
         return ['driver' => 'sqlite', 'database' => $this->dir . '/' . $name . '.sqlite'];
+    }
+
+    /**
+     * A manifest with nothing in it: this folder holds no built project.
+     */
+    private static function manifest(): ManifestInterface
+    {
+        return new PackageManager(__DIR__)->loadedManifest();
     }
 }
