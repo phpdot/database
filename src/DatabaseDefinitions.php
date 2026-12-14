@@ -20,6 +20,7 @@ namespace PHPdot\Database;
 use function PHPdot\Container\scoped;
 
 use PHPdot\Contracts\Config\ConfigurationInterface;
+use PHPdot\Contracts\Database\AfterCommitInterface;
 use PHPdot\Contracts\Database\TransactionInterface;
 use PHPdot\Contracts\Logs\TracerInterface;
 use PHPdot\Contracts\Package\Definitions;
@@ -79,6 +80,7 @@ final class DatabaseDefinitions implements DefinitionsProviderInterface
         $owner = $database->id($migrations);
 
         $definitions[TransactionInterface::class] = scoped(static fn(ContainerInterface $c): TransactionInterface => self::connection($c, DatabaseConnection::class));
+        $definitions[AfterCommitInterface::class] = scoped(static fn(ContainerInterface $c): AfterCommitInterface => self::connection($c, DatabaseConnection::class));
         $table = $database->migrationsTable;
         $definitions[MigrationRepository::class] = scoped(static fn(ContainerInterface $c): MigrationRepository => new MigrationRepository(self::connection($c, $owner), $table));
         $definitions[Migrator::class] = scoped(static fn(ContainerInterface $c): Migrator => new Migrator(self::connection($c, $owner), self::repository($c)));

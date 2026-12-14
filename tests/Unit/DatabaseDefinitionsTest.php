@@ -10,6 +10,7 @@ use PHPdot\Container\Context\ArrayContextProvider;
 use PHPdot\Container\Definition\ScopedDefinition;
 use PHPdot\Container\Scope;
 use PHPdot\Container\ScopedContainer;
+use PHPdot\Contracts\Database\AfterCommitInterface;
 use PHPdot\Contracts\Database\TransactionInterface;
 use PHPdot\Contracts\Logs\TracerInterface;
 use PHPdot\Contracts\Package\ManifestInterface;
@@ -56,7 +57,7 @@ final class DatabaseDefinitionsTest extends TestCase
         $definitions = DatabaseDefinitions::definitions($this->config(), self::manifest());
 
         self::assertSame(
-            [DatabaseConnection::class, 'db.reports', 'db.audit', TransactionInterface::class, MigrationRepository::class, Migrator::class],
+            [DatabaseConnection::class, 'db.reports', 'db.audit', TransactionInterface::class, AfterCommitInterface::class, MigrationRepository::class, Migrator::class],
             array_keys($definitions),
         );
 
@@ -135,6 +136,7 @@ final class DatabaseDefinitionsTest extends TestCase
         $container = $this->container();
 
         self::assertSame($container->get(DatabaseConnection::class), $container->get(TransactionInterface::class));
+        self::assertSame($container->get(DatabaseConnection::class), $container->get(AfterCommitInterface::class), 'work after commit waits for the same transaction');
     }
 
     #[Test]

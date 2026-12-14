@@ -354,6 +354,25 @@ $db->transaction(function ($conn) {
 $db->transaction(fn ($conn) => /* ... */, maxRetries: 3);
 ```
 
+#### After the commit
+
+Work that must happen only once what was written is kept (publishing an event, telling another system) is asked
+for with `afterCommit()`. It runs after the outermost transaction commits, in the order it was asked for; it is
+dropped when its transaction, or the savepoint it was asked in, rolls back (a deadlock retry included); with no
+transaction open it runs at once. A connection handed back to the pool drops what was still waiting.
+
+```php
+$db->transaction(function ($conn) use ($events) {
+    $conn->table('orders')->insert($order);
+    $conn->afterCommit(fn () => $events->publish($order));   // never for an order that was undone
+});
+```
+
+The commit is never undone for what came after it: when a piece of that work throws, the rest still runs and
+`AfterCommitException` (the first failure as its previous) is thrown once all of it has run.
+`PHPdot\Contracts\Database\AfterCommitInterface` is the default connection in an application, as
+`TransactionInterface` is.
+
 ### Read/write splitting
 
 ```php

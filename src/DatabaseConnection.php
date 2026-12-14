@@ -23,9 +23,11 @@ use Doctrine\DBAL\Exception\ConnectionException as DbalConnectionException;
 use Doctrine\DBAL\Exception\RetryableException as DbalRetryableException;
 use Doctrine\DBAL\ParameterType;
 use PDO;
+use PHPdot\Contracts\Database\AfterCommitInterface;
 use PHPdot\Contracts\Database\TransactionInterface;
 use PHPdot\Contracts\Logs\TracerInterface;
 use PHPdot\Database\Connection\ConnectionConfig;
+use PHPdot\Database\Exception\AfterCommitException;
 use PHPdot\Database\Exception\ConnectionException;
 use PHPdot\Database\Exception\DatabaseException;
 use PHPdot\Database\Exception\QueryException;
@@ -42,11 +44,23 @@ use PHPdot\Database\Schema\Grammar\SqliteSchemaGrammar;
 use PHPdot\Database\Schema\SchemaBuilder;
 use Throwable;
 
-final class DatabaseConnection implements TransactionInterface
+final class DatabaseConnection implements TransactionInterface, AfterCommitInterface
 {
+    /**
+     * Work waiting for a commit, by the transaction level it was asked at.
+     *
+     * @var array<int, list<Closure(): void>>
+     */
+    private array $afterCommit = [];
+
     private DbalConnection $dbal;
 
     private bool $connected = false;
+
+    /**
+     * Whether the connection was lost and not connected again: whatever was asked inside it never commits.
+     */
+    private bool $lost = false;
 
     private null|DbalConnection $readDbal = null;
 
@@ -100,6 +114,7 @@ final class DatabaseConnection implements TransactionInterface
             $this->dbal = DriverManager::getConnection($this->config->dbalParams());
             $this->dbal->getNativeConnection();
             $this->connected = true;
+            $this->lost = false;
 
             if ($this->config->driver() === 'sqlite') {
                 $this->dbal->executeStatement('PRAGMA foreign_keys = ON');
@@ -177,6 +192,7 @@ final class DatabaseConnection implements TransactionInterface
 
         $this->readDbal = null;
         $this->readConnected = false;
+        $this->afterCommit = [];
         $this->recordsModified = false;
         $this->forceWriteForNextRead = false;
     }
@@ -207,6 +223,7 @@ final class DatabaseConnection implements TransactionInterface
             }
         }
 
+        $this->afterCommit = [];
         $this->recordsModified = false;
         $this->forceWriteForNextRead = false;
         $this->queryLogEnabled = false;
@@ -230,6 +247,8 @@ final class DatabaseConnection implements TransactionInterface
     private function markLost(): void
     {
         $this->connected = false;
+        $this->lost = true;
+        $this->afterCommit = [];
     }
 
     /**
@@ -577,13 +596,19 @@ final class DatabaseConnection implements TransactionInterface
 
         for ($attempt = 1; $attempt <= $maxRetries; $attempt++) {
             $this->beginTransaction();
+            $committing = false;
 
             try {
                 $result = $callback($this);
+                $committing = true;
                 $this->commit();
 
                 return $result;
             } catch (Throwable $e) {
+                if ($committing && $e instanceof AfterCommitException) {
+                    throw $e;
+                }
+
                 $this->rollBack();
 
                 if ($this->isDeadlock($e) && $attempt < $maxRetries) {
@@ -626,11 +651,56 @@ final class DatabaseConnection implements TransactionInterface
      */
     public function commit(): void
     {
+        $level = $this->transactionLevel();
+
         try {
             $this->dbal->commit();
         } catch (DbalException $e) {
+            if ($level === 1) {
+                $this->afterCommit = [];
+            }
+
             throw ConnectionException::disconnected($e->getMessage());
         }
+
+        if ($level > 1) {
+            $this->afterCommit[$level - 1] = [...$this->afterCommit[$level - 1] ?? [], ...$this->afterCommit[$level] ?? []];
+            unset($this->afterCommit[$level]);
+
+            return;
+        }
+
+        $this->runAfterCommit();
+    }
+
+    /**
+     * Run the work once what the caller writes is kept: after the outermost transaction commits, in the order it
+     * was asked for; dropped when its transaction (or the savepoint it was asked in) rolls back; at once when no
+     * transaction is open.
+     *
+     * @param Closure(): void $work
+     *
+     * @throws AfterCommitException When the work runs at once and throws
+     * @throws ConnectionException When the connection is lost: whatever it was asked inside never commits
+     *
+     * @return void
+     */
+    public function afterCommit(Closure $work): void
+    {
+        if ($this->lost) {
+            throw ConnectionException::disconnected('work after a commit was asked on a lost connection, where nothing commits');
+        }
+
+        $level = $this->transactionLevel();
+
+        if ($level === 0) {
+            $this->afterCommit = [1 => [$work]];
+            $this->runAfterCommit();
+
+            return;
+        }
+
+        $this->afterCommit[$level][] = $work;
     }
 
     /**
@@ -642,10 +712,18 @@ final class DatabaseConnection implements TransactionInterface
      */
     public function rollBack(): void
     {
+        $level = $this->transactionLevel();
+
         try {
             $this->dbal->rollBack();
         } catch (DbalException $e) {
             throw ConnectionException::disconnected($e->getMessage());
+        } finally {
+            foreach (array_keys($this->afterCommit) as $waiting) {
+                if ($waiting >= $level) {
+                    unset($this->afterCommit[$waiting]);
+                }
+            }
         }
     }
 
@@ -1260,5 +1338,34 @@ final class DatabaseConnection implements TransactionInterface
         }
 
         return false;
+    }
+
+    /**
+     * Runs every piece of work waiting for the outermost commit. One that throws does not stop the rest; the first
+     * failure is thrown when all have run.
+     *
+     * @throws AfterCommitException
+     *
+     * @return void
+     */
+    private function runAfterCommit(): void
+    {
+        $waiting = $this->afterCommit[1] ?? [];
+        $this->afterCommit = [];
+        $first = null;
+        $failures = 0;
+
+        foreach ($waiting as $work) {
+            try {
+                $work();
+            } catch (Throwable $failure) {
+                $first ??= $failure;
+                $failures++;
+            }
+        }
+
+        if ($first !== null) {
+            throw AfterCommitException::failed($first, $failures);
+        }
     }
 }
