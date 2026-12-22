@@ -95,8 +95,9 @@ final class MigrateCommandTest extends TestCase
         $lines = explode("\n", trim($this->command->getDisplay(true)));
 
         self::assertSame(self::NOVEMBER, $lines[0]);
-        self::assertStringStartsWith('  ', $lines[1]);
-        self::assertStringContainsString('november_things', $lines[1]);
+        self::assertSame('  BEGIN', $lines[1]);
+        self::assertStringContainsString('november_things', $lines[2]);
+        self::assertContains('  COMMIT', $lines);
         self::assertContains(self::DECEMBER, $lines);
         self::assertFalse($this->connection->schema()->hasTable('november_things'));
         self::assertFalse($this->connection->schema()->hasTable('migrations'));

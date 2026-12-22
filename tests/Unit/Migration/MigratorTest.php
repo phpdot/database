@@ -78,6 +78,7 @@ final class MigratorTest extends TestCase
             [
                 'migration' => '2026_04_03_000001_create_test_table',
                 'queries' => [
+                    'BEGIN',
                     implode("\n", [
                         'CREATE TABLE "test_migration_table" (',
                         '    "id" INTEGER PRIMARY KEY AUTOINCREMENT,',
@@ -86,17 +87,20 @@ final class MigratorTest extends TestCase
                         '    "updated_at" TEXT NULL DEFAULT CURRENT_TIMESTAMP',
                         ')',
                     ]),
+                    'COMMIT',
                 ],
             ],
             [
                 'migration' => '2026_04_03_000002_create_test_tags_table',
                 'queries' => [
+                    'BEGIN',
                     implode("\n", [
                         'CREATE TABLE "test_tags_table" (',
                         '    "id" INTEGER PRIMARY KEY AUTOINCREMENT,',
                         '    "label" VARCHAR(255) NOT NULL',
                         ')',
                     ]),
+                    'COMMIT',
                 ],
             ],
         ], $result);

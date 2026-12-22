@@ -66,6 +66,50 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
 
     private bool $readConnected = false;
 
+    /**
+     * The session settings the borrower made with setting(), by name: applied to every socket this connection opens,
+     * and forgotten by reset().
+     *
+     * @var array<string, string>
+     */
+    private array $settings = [];
+
+    /**
+     * The values withSettings() set for the transaction it runs in, one layer per call still running: a rollback to a
+     * savepoint sets them again over the session's, so the work keeps running as the person it named.
+     *
+     * @var list<array<string, string>>
+     */
+    private array $localSettings = [];
+
+    /**
+     * The settings each socket holds now, by name: what setting() recorded and this does not yet show is sent, in one
+     * round trip, before the next statement on that socket.
+     *
+     * @var array<string, string>
+     */
+    private array $writeApplied = [];
+
+    /**
+     * @var array<string, string>
+     */
+    private array $readApplied = [];
+
+    /**
+     * A setting was sent inside a transaction: its rollback may undo it, so the socket's settings are sent again.
+     */
+    private bool $appliedInTransaction = false;
+
+    /**
+     * Whether anything was sent since the last reset(): a connection nothing was sent on has nothing to clean.
+     */
+    private bool $used = false;
+
+    /**
+     * The client encoding the replica socket was opened with, set again after its session is cleared.
+     */
+    private mixed $readCharset = null;
+
     private bool $recordsModified = false;
 
     private bool $forceWriteForNextRead = false;
@@ -113,12 +157,19 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
         try {
             $this->dbal = DriverManager::getConnection($this->config->dbalParams());
             $this->dbal->getNativeConnection();
-            $this->connected = true;
-            $this->lost = false;
 
             if ($this->config->driver() === 'sqlite') {
                 $this->dbal->executeStatement('PRAGMA foreign_keys = ON');
             }
+
+            /**
+             * A new socket is a new server session holding no setting: the borrower's are sent again before the next
+             * statement, so a reconnect retries a statement as the same person.
+             */
+            $this->writeApplied = [];
+            $this->appliedInTransaction = false;
+            $this->connected = true;
+            $this->lost = false;
         } catch (DbalException $e) {
             throw ConnectionException::connectionFailed(
                 $this->config->driver(),
@@ -201,33 +252,129 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
      * Reset per-borrow state so the connection can be safely reused by the next
      * coroutine that borrows it from a pool.
      *
-     * Rolls back any transaction left open (which would otherwise leak into and
-     * be committed by the next borrower), clears read/write-split stickiness and
-     * the force-write flag, and flushes/disables the query log (so one request's
-     * SQL and bound values never leak into another's, and the buffer cannot grow
-     * unbounded). Unlike close(), the underlying socket stays open.
+     * Rolls back any transaction left open, through this class or by a raw
+     * `BEGIN` (it would otherwise leak into and be committed by the next
+     * borrower), clears what the borrower set on the database session (see
+     * cleanSession()), clears read/write-split stickiness and the force-write
+     * flag, and flushes/disables the query log (so one request's SQL and bound
+     * values never leak into another's, and the buffer cannot grow unbounded).
+     * Unlike close(), the primary socket stays open; only a replica socket that
+     * could not be cleaned is closed.
      *
-     * @return void
+     * The server is touched only when the socket is still there. Rolling back
+     * a connection already known lost would write into a dead socket (the
+     * transaction died with it), and that write is what surfaces as "Send of N
+     * bytes failed with errno=32 Broken pipe", a PHP diagnostic no catch can
+     * hold.
+     *
+     * @return bool False when the connection is lost or could not be cleaned: it must not be reused
      */
-    public function reset(): void
+    public function reset(): bool
     {
-        // Only when the socket is still there. Rolling back a connection already known lost would
-        // write into a dead socket — the transaction died with it — and that write is what surfaces
-        // as "Send of N bytes failed with errno=32 Broken pipe", a PHP diagnostic no catch can hold.
-        if ($this->connected) {
-            try {
-                while ($this->transactionLevel() > 0) {
-                    $this->rollBack();
-                }
-            } catch (Throwable) {
-            }
-        }
+        $this->settings = [];
+        $this->localSettings = [];
+
+        /**
+         * Nothing sent since the last reset: the session is as clean as it was, with no round trip to prove it.
+         */
+        $cleaned = $this->connected && (!$this->used || $this->cleaned());
+
+        $this->used = false;
+        $this->writeApplied = [];
+        $this->readApplied = [];
+        $this->appliedInTransaction = false;
 
         $this->afterCommit = [];
         $this->recordsModified = false;
         $this->forceWriteForNextRead = false;
         $this->queryLogEnabled = false;
         $this->queryLog = [];
+
+        return $cleaned;
+    }
+
+    /**
+     * Roll back and clear the session on the primary socket, then on the
+     * replica's when one is open. A replica that cannot be cleaned is dropped,
+     * so the next read opens a fresh one, and does not fail the primary.
+     *
+     * @return bool
+     */
+    private function cleaned(): bool
+    {
+        try {
+            while ($this->transactionLevel() > 0) {
+                $this->rollBack();
+            }
+
+            $this->cleanSession($this->dbal, $this->config->dbalParams()['charset'] ?? null);
+        } catch (Throwable) {
+            return false;
+        }
+
+        if ($this->readConnected && $this->readDbal !== null) {
+            try {
+                $this->cleanSession($this->readDbal, $this->readCharset);
+            } catch (Throwable) {
+                try {
+                    $this->readDbal->close();
+                } catch (Throwable) {
+                }
+
+                $this->readDbal = null;
+                $this->readConnected = false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Undo what a borrower left on one database session, by driver.
+     *
+     * A transaction this class never saw (a raw `BEGIN`) is rolled back first:
+     * the driver asks the server, so it is seen where the transaction level
+     * is not, and a setting cleared inside it would come back on its rollback.
+     *
+     * - PostgreSQL: `SET SESSION AUTHORIZATION DEFAULT` (a `SET ROLE` survives
+     *   `RESET ALL`, and row security reads the role), then `RESET ALL`: every
+     *   setting a borrower changed with `SET` or `set_config(..., false)`,
+     *   whatever its name, goes back to the value the session started with.
+     *   Not `DISCARD ALL`: that also drops prepared statements and temporary
+     *   tables. The client encoding is set again afterwards: the driver sets
+     *   it with `SET NAMES` after connecting, which `RESET ALL` undoes.
+     * - SQLite: `PRAGMA foreign_keys = ON` again, the one setting connect()
+     *   makes. Other pragmas, attached databases and temporary tables can
+     *   leak; SQLite has no reset for them, and a pool of SQLite connections
+     *   is a test or single-process setup.
+     * - MySQL: nothing more. A borrower can leak session variables (`SET
+     *   SESSION`, `SET @name`), temporary tables, `LOCK TABLES` and named
+     *   locks; the mainstream clear is the protocol's COM_RESET_CONNECTION,
+     *   which PDO does not expose, and no single statement does the same.
+     *
+     * @param DbalConnection $dbal The socket to clean
+     * @param mixed $charset The client encoding the socket was opened with, null when none was set
+     *
+     * @throws Throwable When the server refuses or the socket is lost
+     *
+     * @return void
+     */
+    private function cleanSession(DbalConnection $dbal, mixed $charset): void
+    {
+        $native = $dbal->getNativeConnection();
+
+        if ($native instanceof PDO && $native->inTransaction()) {
+            $native->rollBack();
+        }
+
+        match ($this->config->driver()) {
+            'pgsql' => $dbal->executeStatement(
+                'SET SESSION AUTHORIZATION DEFAULT; RESET ALL'
+                . (is_string($charset) && $charset !== '' ? '; SET NAMES ' . $dbal->quote($charset) : ''),
+            ),
+            'sqlite' => $dbal->executeStatement('PRAGMA foreign_keys = ON'),
+            default => 0,
+        };
     }
 
     /**
@@ -596,6 +743,7 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
 
         for ($attempt = 1; $attempt <= $maxRetries; $attempt++) {
             $this->beginTransaction();
+            $level = $this->transactionLevel();
             $committing = false;
 
             try {
@@ -609,7 +757,13 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
                     throw $e;
                 }
 
-                $this->rollBack();
+                /**
+                 * A commit that failed has already ended its transaction: rolling it back again would only throw
+                 * "no active transaction" over the error that ended it.
+                 */
+                if ($this->transactionLevel() === $level) {
+                    $this->rollBack();
+                }
 
                 if ($this->isDeadlock($e) && $attempt < $maxRetries) {
                     usleep($this->config->options()->retryDelayMs * (2 ** ($attempt - 1)) * 1000);
@@ -625,6 +779,104 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
     }
 
     /**
+     * Record a session setting for the rest of this borrow (PostgreSQL only). Nothing is sent now: before the next
+     * statement on the write or the read socket, every value it does not hold yet goes in one round trip
+     * (`set_config(name, value, false)`), and again after a reconnect. reset() forgets it.
+     *
+     * This is how row security learns who is asking. A custom setting is named `prefix.name` in plain words
+     * (`app.user_id`); the value is bound, never written into the SQL.
+     *
+     * @param string $name The setting, `prefix.name`
+     * @param string $value Its value; empty is how "nobody" is said
+     *
+     * @throws DatabaseException When the driver is not PostgreSQL or the name is not a plain `prefix.name`
+     *
+     * @return void
+     */
+    public function setting(string $name, string $value): void
+    {
+        $this->checkSettings([$name => $value]);
+        $this->settings[$name] = $value;
+    }
+
+    /**
+     * Run work with settings that last only for its transaction (PostgreSQL only): for work outside a request (the
+     * change drain, queue workers, timers, a write made as another user). Opens a transaction, sets each with
+     * `set_config(name, value, true)`, runs the work and commits; a throw rolls back, and the settings end with the
+     * transaction either way. Inside an open transaction it opens no other: it sets the values for the work and gives
+     * the ones before it back afterwards, so the rest of the outer transaction runs as it did.
+     *
+     * @template T
+     *
+     * @param array<string, string> $settings The settings, by `prefix.name`
+     * @param (\Closure(DatabaseConnection): T)|(\Closure(): T) $work Given this connection; work that takes nothing is run as it is
+     *
+     * @throws DatabaseException When the driver is not PostgreSQL or a name is not a plain `prefix.name`
+     * @throws \Throwable What the work throws, after the rollback
+     *
+     * @return T
+     */
+    public function withSettings(array $settings, Closure $work): mixed
+    {
+        $this->checkSettings($settings);
+
+        if ($this->transactionLevel() === 0) {
+            return $this->transaction(function () use ($settings, $work): mixed {
+                $this->applySettings($this->dbal, $settings, true);
+                $this->localSettings[] = $settings;
+
+                try {
+                    return $work($this);
+                } finally {
+                    array_pop($this->localSettings);
+                }
+            });
+        }
+
+        try {
+            $this->sync($this->dbal);
+        } catch (DbalException $e) {
+            if ($this->isConnectionLost($e)) {
+                $this->markLost();
+            }
+
+            throw $e;
+        }
+
+        $before = [];
+
+        foreach (array_keys($settings) as $name) {
+            $value = $this->dbal->fetchOne('SELECT current_setting(?, true)', [$name]);
+            $before[$name] = is_string($value) ? $value : '';
+        }
+
+        $this->applySettings($this->dbal, $settings, true);
+        $this->localSettings[] = $settings;
+
+        try {
+            $result = $work($this);
+        } catch (Throwable $e) {
+            array_pop($this->localSettings);
+
+            /**
+             * After a failed statement the outer transaction is aborted and refuses the restore; it rolls back as a
+             * whole, settings with it, so the work's own error is the one that goes up.
+             */
+            try {
+                $this->restoreLocal($before);
+            } catch (Throwable) {
+            }
+
+            throw $e;
+        }
+
+        array_pop($this->localSettings);
+        $this->restoreLocal($before);
+
+        return $result;
+    }
+
+    /**
      * Start a new database transaction.
      *
      * @throws ConnectionException When the connection is not available
@@ -636,6 +888,10 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
         $this->ensureConnected();
 
         try {
+            /**
+             * Pending settings go first, outside the transaction, so its rollback does not undo them.
+             */
+            $this->sync($this->dbal);
             $this->dbal->beginTransaction();
         } catch (DbalException $e) {
             throw ConnectionException::disconnected($e->getMessage());
@@ -645,7 +901,8 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
     /**
      * Commit the active transaction.
      *
-     * @throws ConnectionException When the commit fails
+     * @throws QueryException When the database refuses the commit, typed as a statement's refusal is
+     * @throws ConnectionException When the connection is lost
      *
      * @return void
      */
@@ -658,9 +915,25 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
         } catch (DbalException $e) {
             if ($level === 1) {
                 $this->afterCommit = [];
+
+                /**
+                 * A failed commit is a rollback on the server: a setting sent inside the transaction is gone.
+                 */
+                if ($this->appliedInTransaction) {
+                    $this->writeApplied = [];
+                    $this->appliedInTransaction = false;
+                }
             }
 
-            throw ConnectionException::disconnected($e->getMessage());
+            /**
+             * A commit the database refuses (a deferred constraint, a deferred trigger's raise) is thrown as the same
+             * typed refusal a statement is; only a lost connection is a disconnection.
+             */
+            if ($this->isConnectionLost($e)) {
+                throw ConnectionException::disconnected($e->getMessage());
+            }
+
+            throw QueryException::executionFailed('COMMIT', [], $e->getMessage(), $e);
         }
 
         if ($level > 1) {
@@ -670,6 +943,7 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
             return;
         }
 
+        $this->appliedInTransaction = false;
         $this->runAfterCommit();
     }
 
@@ -724,6 +998,28 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
                     unset($this->afterCommit[$waiting]);
                 }
             }
+        }
+
+        /**
+         * A session setting sent inside a transaction is undone when it, or the savepoint it was sent after, rolls
+         * back: the socket's settings count as unsent. Inside withSettings() they are sent at once, its values over them.
+         */
+        if ($this->appliedInTransaction) {
+            $this->writeApplied = [];
+            $this->appliedInTransaction = $level > 1;
+        }
+
+        try {
+            if ($level > 1 && $this->localSettings !== []) {
+                $this->sync($this->dbal);
+                $this->applySettings($this->dbal, array_merge(...$this->localSettings), true);
+            }
+        } catch (DbalException) {
+            /**
+             * The rollback itself went through: the error that caused it stays the one the caller sees, and the next
+             * statement reconnects, which sets the kept settings again.
+             */
+            $this->markLost();
         }
     }
 
@@ -788,6 +1084,16 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
     }
 
     /**
+     * Whether statements are being recorded by pretend() instead of sent.
+     *
+     * @return bool
+     */
+    public function isPretending(): bool
+    {
+        return $this->pretending;
+    }
+
+    /**
      * Run a callback in "pretend" (dry-run) mode.
      *
      * Write statements executed during the callback are recorded and their SQL
@@ -828,6 +1134,7 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
     public function getDbal(): DbalConnection
     {
         $this->ensureConnected();
+        $this->syncHandedOut();
 
         return $this->dbal;
     }
@@ -842,6 +1149,7 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
     public function getPdo(): PDO
     {
         $this->ensureConnected();
+        $this->syncHandedOut();
 
         $native = $this->dbal->getNativeConnection();
 
@@ -1039,7 +1347,10 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
         try {
             $this->readDbal = DriverManager::getConnection($params);
             $this->readDbal->getNativeConnection();
+
+            $this->readApplied = [];
             $this->readConnected = true;
+            $this->readCharset = $params['charset'] ?? null;
         } catch (DbalException $e) {
             $this->tracer?->channel(self::CHANNEL)->warning('replica.unreachable', [
                 'outcome' => 'primary_used',
@@ -1073,6 +1384,8 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
         $inTransaction = $this->transactionLevel() > 0;
 
         try {
+            $this->sync($connection);
+
             return $callback($connection);
         } catch (DbalException $e) {
             if ($this->isConnectionLost($e)) {
@@ -1081,8 +1394,12 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
                     $this->readDbal = null;
                     $this->connectRead();
 
-                    if ($this->readDbal !== null) {
-                        return $callback($this->readDbal);
+                    $replica = $this->readDbal;
+
+                    if ($replica !== null) {
+                        $this->sync($replica);
+
+                        return $callback($replica);
                     }
                 }
 
@@ -1093,6 +1410,7 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
                 }
 
                 $this->reconnect();
+                $this->sync($this->dbal);
 
                 return $callback($this->dbal);
             }
@@ -1124,6 +1442,7 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
         $inTransaction = $this->transactionLevel() > 0;
 
         try {
+            $this->sync($this->dbal);
             $result = $callback($this->dbal);
             $this->recordsModified = true;
 
@@ -1132,6 +1451,7 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
             if ($this->isConnectionLost($e)) {
                 if (!$inTransaction) {
                     $this->reconnect();
+                    $this->sync($this->dbal);
                     $result = $callback($this->dbal);
                     $this->recordsModified = true;
 
@@ -1143,6 +1463,119 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
 
             throw $e;
         }
+    }
+
+    /**
+     * Sends, in one round trip, every recorded setting this socket does not hold yet; marks the connection used.
+     *
+     * @throws DbalException When the server refuses or the socket is lost
+     */
+    private function sync(DbalConnection $dbal): void
+    {
+        $this->used = true;
+        $read = $this->readDbal !== null && $dbal === $this->readDbal;
+        $pending = array_diff_assoc($this->settings, $read ? $this->readApplied : $this->writeApplied);
+
+        if ($pending === []) {
+            return;
+        }
+
+        $this->applySettings($dbal, $pending);
+
+        if ($read) {
+            $this->readApplied = $pending + $this->readApplied;
+
+            return;
+        }
+
+        $this->writeApplied = $pending + $this->writeApplied;
+        $this->appliedInTransaction = $this->appliedInTransaction || $dbal->getTransactionNestingLevel() > 0;
+    }
+
+    /**
+     * The raw socket is handed out to send something: the pending settings go first.
+     *
+     * @throws ConnectionException When they cannot be sent
+     */
+    private function syncHandedOut(): void
+    {
+        try {
+            $this->sync($this->dbal);
+        } catch (DbalException $e) {
+            if ($this->isConnectionLost($e)) {
+                $this->markLost();
+            }
+
+            throw ConnectionException::disconnected($e->getMessage());
+        }
+    }
+
+    /**
+     * Gives an open transaction back the values it had before a nested withSettings().
+     *
+     * @param array<string, string> $before
+     */
+    private function restoreLocal(array $before): void
+    {
+        if ($this->connected && $this->transactionLevel() > 0) {
+            $this->applySettings($this->dbal, $before, true);
+        }
+    }
+
+    /**
+     * Refuse settings this connection cannot keep: a driver other than PostgreSQL, or a name that is not a plain
+     * `prefix.name` (a setting's name cannot be bound, so it is checked instead).
+     *
+     * @param array<array-key, mixed> $settings
+     *
+     * @throws DatabaseException When one cannot be kept
+     *
+     * @return void
+     */
+    private function checkSettings(array $settings): void
+    {
+        if ($this->config->driver() !== 'pgsql') {
+            throw new DatabaseException("Session settings are PostgreSQL only; this connection is {$this->config->driver()}.");
+        }
+
+        foreach ($settings as $name => $value) {
+            if (!is_string($name) || preg_match('/^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$/D', $name) !== 1 || !is_string($value)) {
+                throw new DatabaseException('A session setting is a plain `prefix.name` in lower-case words, with a string value.');
+            }
+        }
+    }
+
+    /**
+     * Set the settings on one socket in one round trip, for the session or, local, for the open transaction only.
+     * Straight on the socket: no read/write routing, no sticky mark; written in the query log as any statement sent.
+     *
+     * @param array<string, string> $settings
+     * @param DbalConnection $dbal
+     * @param bool $local
+     *
+     * @throws DbalException When the server refuses or the socket is lost
+     *
+     * @return void
+     */
+    private function applySettings(DbalConnection $dbal, array $settings, bool $local = false): void
+    {
+        if ($settings === []) {
+            return;
+        }
+
+        $calls = [];
+        $bindings = [];
+
+        foreach ($settings as $name => $value) {
+            $calls[] = 'set_config(?, ?, ' . ($local ? 'true' : 'false') . ')';
+            $bindings[] = $name;
+            $bindings[] = $value;
+        }
+
+        $sql = 'SELECT ' . implode(', ', $calls);
+        $start = microtime(true);
+        $dbal->executeQuery($sql, $bindings);
+        $this->logQuery($sql, $bindings, (microtime(true) - $start) * 1000, 1);
     }
 
     /**

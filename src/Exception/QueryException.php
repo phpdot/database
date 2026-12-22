@@ -30,6 +30,7 @@ class QueryException extends DatabaseException
         '23514' => CheckViolationException::class,
         '23502' => NotNullViolationException::class,
         '42501' => InsufficientPrivilegeException::class,
+        'P0002' => NoDataFoundException::class,
         '55P03' => LockNotAvailableException::class,
         '40001' => SerializationFailureException::class,
         '40P01' => DeadlockException::class,

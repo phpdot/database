@@ -745,6 +745,19 @@ final class SchemaFeaturesTest extends PostgreSqlTestCase
     }
 
     #[Test]
+    public function aFunctionIsHandedToTheRoleWhoseRightsItRunsWith(): void
+    {
+        $schema = $this->db->schema();
+        $schema->createFunction('shelf.mine', 'SELECT current_user::text', returns: 'text', language: 'sql', securityDefiner: true, searchPath: 'pg_catalog');
+        $schema->grantSchema('shelf', 'shelf_reader', ['usage', 'create']);
+
+        $schema->functionOwner('shelf.mine', '', 'shelf_reader');
+
+        self::assertSame('shelf_reader', $this->db->selectOne("SELECT proowner::regrole::text AS owner FROM pg_proc WHERE oid = 'shelf.mine()'::regprocedure")['owner'] ?? null);
+        self::assertSame('shelf_reader', $this->db->selectOne('SELECT shelf.mine() AS who')['who'] ?? null, 'it runs as its new owner');
+    }
+
+    #[Test]
     public function defaultPrivilegesReachWhatIsCreatedLaterNeverWhatExists(): void
     {
         $schema = $this->db->schema();

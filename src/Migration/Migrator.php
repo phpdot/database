@@ -15,6 +15,7 @@ declare(strict_types=1);
 
 namespace PHPdot\Database\Migration;
 
+use Closure;
 use PHPdot\Database\DatabaseConnection;
 use PHPdot\Database\Exception\MigrationException;
 use PHPdot\Database\Schema\SchemaBuilder;
@@ -61,8 +62,7 @@ final class Migrator
         $executed = [];
 
         foreach ($pending as $migration) {
-            $this->runMigration($files, $migration, $schema, 'up');
-            $this->repository->log($migration, $batch);
+            $this->runMigration($files, $migration, $schema, 'up', fn() => $this->repository->log($migration, $batch));
             $executed[] = $migration;
         }
 
@@ -94,12 +94,11 @@ final class Migrator
 
         foreach ($migrations as $migration) {
             try {
-                $this->runMigration($files, $migration, $schema, 'down');
+                $this->runMigration($files, $migration, $schema, 'down', fn() => $this->repository->delete($migration));
             } catch (Throwable $e) {
                 throw MigrationException::rollbackFailed($migration, $e->getMessage());
             }
 
-            $this->repository->delete($migration);
             $rolledBack[] = $migration;
         }
 
@@ -127,12 +126,11 @@ final class Migrator
 
         foreach ($reversed as $migration) {
             try {
-                $this->runMigration($files, $migration, $schema, 'down');
+                $this->runMigration($files, $migration, $schema, 'down', fn() => $this->repository->delete($migration));
             } catch (Throwable $e) {
                 throw MigrationException::rollbackFailed($migration, $e->getMessage());
             }
 
-            $this->repository->delete($migration);
             $rolledBack[] = $migration;
         }
 
@@ -190,18 +188,20 @@ final class Migrator
         $result = [];
 
         foreach ($this->pendingWithoutRepository($path) as $migration => $filePath) {
-            $queries = $this->connection->pretend(function () use ($filePath): void {
-                /**
-                 * @var Migration|mixed $instance
-                 */
-                $instance = require $filePath;
+            /**
+             * @var Migration|mixed $instance
+             */
+            $instance = require $filePath;
 
-                if ($instance instanceof Migration) {
-                    $instance->up($this->connection->schema());
-                }
+            if (!$instance instanceof Migration) {
+                throw MigrationException::migrationFailed($migration, 'Migration file must return a Migration instance');
+            }
+
+            $queries = $this->connection->pretend(function () use ($instance): void {
+                $instance->up($this->connection->schema());
             });
 
-            $result[] = ['migration' => $migration, 'queries' => $queries];
+            $result[] = ['migration' => $migration, 'queries' => $this->wrapped($instance) ? ['BEGIN', ...$queries, 'COMMIT'] : $queries];
         }
 
         return $result;
@@ -267,12 +267,13 @@ final class Migrator
      * @param string $migration The migration file name (without extension)
      * @param SchemaBuilder $schema The schema builder
      * @param string $direction Either 'up' or 'down'
+     * @param Closure(): void $record Writes or deletes the row that records the migration
      *
      * @throws MigrationException When the migration fails
      *
      * @return void
      */
-    private function runMigration(array $files, string $migration, SchemaBuilder $schema, string $direction): void
+    private function runMigration(array $files, string $migration, SchemaBuilder $schema, string $direction, Closure $record): void
     {
         $filePath = $files[$migration] ?? null;
 
@@ -289,16 +290,39 @@ final class Migrator
             throw MigrationException::migrationFailed($migration, 'Migration file must return a Migration instance');
         }
 
-        try {
+        $work = static function () use ($instance, $schema, $direction, $record): void {
             if ($direction === 'up') {
                 $instance->up($schema);
             } else {
                 $instance->down($schema);
+            }
+
+            $record();
+        };
+
+        try {
+            if ($this->wrapped($instance)) {
+                $this->connection->transaction($work);
+            } else {
+                $work();
             }
         } catch (MigrationException $e) {
             throw $e;
         } catch (Throwable $e) {
             throw MigrationException::migrationFailed($migration, $e->getMessage());
         }
+    }
+
+    /**
+     * Whether a migration runs inside one transaction with its record: only where the driver can undo table changes.
+     * MySQL commits on every table change, so a transaction there would only pretend to hold the migration together.
+     *
+     * @param Migration $migration The migration about to run
+     *
+     * @return bool
+     */
+    private function wrapped(Migration $migration): bool
+    {
+        return $migration->withinTransaction && in_array($this->connection->getDriverName(), ['pgsql', 'sqlite'], true);
     }
 }

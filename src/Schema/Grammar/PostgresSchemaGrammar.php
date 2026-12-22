@@ -155,6 +155,14 @@ final class PostgresSchemaGrammar extends SchemaGrammar
     /**
      * @inheritDoc
      */
+    public function compileFunctionOwner(string $name, string $arguments, string $role): string
+    {
+        return 'ALTER FUNCTION ' . $this->wrapQualified($name) . '(' . $arguments . ') OWNER TO ' . $this->wrapColumn($role);
+    }
+
+    /**
+     * @inheritDoc
+     */
     public function compileCreatePartition(string $partition, string $of, string|int $from, string|int $to): string
     {
         return 'CREATE TABLE ' . $this->wrapTable($partition) . ' PARTITION OF ' . $this->wrapTable($of)

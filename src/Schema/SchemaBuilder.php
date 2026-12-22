@@ -144,6 +144,22 @@ final class SchemaBuilder
     }
 
     /**
+     * Hand a function to another owner: a SECURITY DEFINER function runs with its owner's rights, so a role made only
+     * to own such functions (NOLOGIN, past row security) answers what a policy cannot read for itself. The migration's
+     * user must be a member of that role, and the role must be allowed to create in the function's schema.
+     *
+     * @param string $name The function name, qualified or not
+     * @param string $arguments The argument list it was created with
+     * @param string $role The role that owns it from now on
+     *
+     * @throws SchemaException When the driver has no such functions.
+     */
+    public function functionOwner(string $name, string $arguments, string $role): void
+    {
+        $this->connection->statement($this->grammar->compileFunctionOwner($name, $arguments, $role));
+    }
+
+    /**
      * Create one partition of a range-partitioned table: the rows whose partition column is at
      * least $from and below $to. A partition is a table of its own; drop() removes it and its rows.
      *
@@ -582,6 +598,44 @@ final class SchemaBuilder
     }
 
     /**
+     * Change the rows of a table under FORCE row security, as a migration must (PostgreSQL only): FORCE is lifted for
+     * the work and put back after it, inside one transaction, so a work that throws is rolled back with FORCE in place.
+     *
+     * A migration is nobody, so under FORCE its UPDATE or DELETE silently matches nothing. FORCE binds only the
+     * table's owner: every other role stays under row security throughout, and the ALTER locks the table until the
+     * transaction ends. A table without FORCE runs the work as it is. Under pretend() the table is taken as forced.
+     *
+     * @template T
+     *
+     * @param string $table The table name, qualified or not ("notes.notes")
+     * @param Closure(): T $work The changes to its rows
+     *
+     * @throws SchemaException When the driver has no row security, or the table does not exist
+     *
+     * @return T What the work returned
+     */
+    public function withoutForcedRowSecurity(string $table, Closure $work): mixed
+    {
+        if ($this->connection->getDriverName() !== 'pgsql') {
+            throw SchemaException::unsupportedOperation('forced row security', $this->connection->getDriverName());
+        }
+
+        if (!$this->connection->isPretending() && !$this->forced($table)) {
+            return $work();
+        }
+
+        $wrapped = $this->grammar->wrapTable($table);
+
+        return $this->connection->transaction(function () use ($wrapped, $work): mixed {
+            $this->connection->statement('ALTER TABLE ' . $wrapped . ' NO FORCE ROW LEVEL SECURITY');
+            $result = $work();
+            $this->connection->statement('ALTER TABLE ' . $wrapped . ' FORCE ROW LEVEL SECURITY');
+
+            return $result;
+        });
+    }
+
+    /**
      * Get the underlying database connection.
      *
      * @return DatabaseConnection
@@ -589,5 +643,28 @@ final class SchemaBuilder
     public function getConnection(): DatabaseConnection
     {
         return $this->connection;
+    }
+
+    /**
+     * Whether the table holds its owner to its policies (FORCE ROW LEVEL SECURITY).
+     *
+     * @param string $table The table name, qualified or not
+     *
+     * @throws SchemaException When the table does not exist
+     *
+     * @return bool
+     */
+    private function forced(string $table): bool
+    {
+        $row = $this->connection->selectOne(
+            'SELECT c.relforcerowsecurity AS forced FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = ? AND c.relname = ? AND c.relkind IN (\'r\', \'p\')',
+            [$this->grammar->schemaOf($table) ?? 'public', $this->connection->getTablePrefix() . $this->grammar->bare($table)],
+        );
+
+        if ($row === null) {
+            throw SchemaException::tableNotFound($table);
+        }
+
+        return $row['forced'] === true;
     }
 }

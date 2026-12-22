@@ -740,13 +740,15 @@ final class Blueprint
     }
 
     /**
-     * Add a foreign key constraint.
+     * Add a foreign key constraint: on one column, or a composite key on several, such as
+     * `foreign(['workspace_id', 'folder_id'])->references(['workspace_id', 'id'])`, so a row can only point at a
+     * row that shares its workspace. Named `<table>_<columns>_foreign`.
      *
-     * @param string $column The local column name
+     * @param string|list<string> $column The local column name, or the columns in the referenced order
      *
      * @return ForeignKeyDefinition
      */
-    public function foreign(string $column): ForeignKeyDefinition
+    public function foreign(string|array $column): ForeignKeyDefinition
     {
         $foreignKey = new ForeignKeyDefinition($column);
         $this->foreignKeys[] = $foreignKey;

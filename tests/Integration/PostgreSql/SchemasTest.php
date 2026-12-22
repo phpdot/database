@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace PHPdot\Database\Tests\Integration\PostgreSql;
 
+use PHPdot\Database\Exception\ForeignKeyViolationException;
 use PHPdot\Database\Exception\QueryException;
 use PHPdot\Database\Schema\Blueprint;
 use PHPUnit\Framework\Attributes\Group;
@@ -100,6 +101,39 @@ final class SchemasTest extends PostgreSqlTestCase
             array_map(static fn(array $row): array => [$row['schemaname'], $row['indexname']], $this->db->select("SELECT schemaname, indexname FROM pg_indexes WHERE tablename = 'books' ORDER BY indexname")->all()),
         );
         self::assertSame('books_author_id_foreign', $this->db->selectOne("SELECT conname FROM pg_constraint WHERE contype = 'f' AND conrelid = 'shelf.books'::regclass")['conname'] ?? null);
+    }
+
+    #[Test]
+    public function aCompositeKeyRefusesARowPointingAtAnotherWorkspacesRow(): void
+    {
+        $schema = $this->db->schema();
+        $schema->createSchema('shelf');
+        $schema->create('shelf.folders', static function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('workspace_id');
+            $table->unique(['workspace_id', 'id'], 'folders_workspace_id_id_unique');
+        });
+        $schema->create('shelf.files', static function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('workspace_id');
+            $table->unsignedBigInteger('folder_id');
+            $table->foreign(['workspace_id', 'folder_id'])->references(['workspace_id', 'id'])->on('shelf.folders')->restrictOnDelete();
+        });
+
+        $folder = $this->db->table('shelf.folders')->insertGetId(['workspace_id' => 1]);
+        $this->db->table('shelf.files')->insert(['workspace_id' => 1, 'folder_id' => $folder]);
+
+        try {
+            $this->db->table('shelf.files')->insert(['workspace_id' => 2, 'folder_id' => $folder]);
+            self::fail('A file of workspace 2 was put in a folder of workspace 1.');
+        } catch (ForeignKeyViolationException $refused) {
+            self::assertSame('files_workspace_id_folder_id_foreign', $refused->getConstraint());
+        }
+
+        self::assertSame(
+            'FOREIGN KEY (workspace_id, folder_id) REFERENCES shelf.folders(workspace_id, id) ON DELETE RESTRICT',
+            $this->db->selectOne("SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'files_workspace_id_folder_id_foreign'")['def'] ?? null,
+        );
     }
 
     #[Test]

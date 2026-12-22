@@ -123,6 +123,33 @@ the bound values, which carry emails, password hashes and tokens. A connection's
 that records what ran (default `migrations`). A driver with no grammar (`mysql`, `pgsql`, `sqlite`) is refused,
 never treated as MySQL.
 
+#### What a returned connection loses
+
+The pool cleans every connection it takes back with `DatabaseConnector::reset()`, whatever its
+`validateOnReturn` says (that setting only governs the `SELECT 1` ping in `isAlive()`). A
+connection nothing was sent on since it was borrowed is as clean as it was: it is taken back with
+no round trip. One that was used is cleaned, and the next borrower never inherits:
+
+- a transaction left open, whether through `beginTransaction()` or a raw `BEGIN` the connection
+  never saw (the driver asks the server);
+- on PostgreSQL, every setting the borrower changed with `SET` or `set_config(..., false)`,
+  whatever its name, through `RESET ALL`, and a role taken with `SET ROLE`, through
+  `SET SESSION AUTHORIZATION DEFAULT`. Prepared statements and temporary tables stay
+  (`DISCARD ALL` is not used); so do session advisory locks, `LISTEN` and `WITH HOLD`
+  cursors, which `RESET ALL` does not touch. The client encoding the connection was opened with is set
+  again, since the driver sets it with `SET NAMES` after connecting;
+- on SQLite, a changed `foreign_keys` pragma, set back to on as connect() makes it;
+- sticky read/write routing, the force-write flag, work waiting for a commit, and the query log.
+
+A replica socket that is open is cleaned the same way; one that cannot be is dropped and the next
+read opens a fresh one. A connection that is lost, or whose cleaning fails, is refused and the pool
+closes it.
+
+On MySQL only the transaction and the flags are cleared: session variables, temporary tables,
+`LOCK TABLES` and named locks can still pass to the next borrower. The mainstream clear is the
+protocol's `COM_RESET_CONNECTION`, which PDO does not expose. On SQLite other pragmas, attached
+databases and temporary tables can pass too; SQLite has no reset for them.
+
 ### Query builder
 
 ```php
@@ -216,6 +243,22 @@ The layout is always checked, and a tree that breaks it throws a `MigrationExcep
 every name starts with a date (`YYYY_MM_DD_HHMMSS_snake_name.php`), a file in `YYYY/MM/` carries that year and
 month, a folder under the root is a year and holds only month folders, and no name exists twice.
 
+Each migration runs inside one transaction together with the row that records it, where the driver can undo
+table changes (PostgreSQL, SQLite): all of it happens and is recorded, or nothing does, so a migration that fails
+half-way is fixed and run again. `down()` follows the same rule with the row's removal, and `pretend()` shows
+the `BEGIN` and `COMMIT` around what it would run. A migration that cannot run inside a transaction
+(`CREATE INDEX CONCURRENTLY`) says so, and only it runs outside one, written to be safe to run again:
+
+```php
+return new class extends Migration {
+    public bool $withinTransaction = false;
+    ...
+};
+```
+
+MySQL commits on every table change, so a migration is not wrapped there and does not pretend to be: write one
+change per migration, so a failure leaves nothing half-done.
+
 `MigrationCreator::create()` writes a new migration file and returns its path. The name is converted to snake
 case (`CreateUsersTable`, `create users table` and `create-users-table` all become `create_users_table`); a name
 that cannot become one, or that another migration under the path already carries, throws a `MigrationException`.
@@ -299,6 +342,8 @@ $schema->grant(['select', 'insert', 'update'], 'notes.notes', 'app');
 | Function | `createFunction($name, $body, returns: 'trigger', language: 'plpgsql', arguments: '', securityDefiner: false, searchPath: '', volatility: '')`, `dropFunction()`, `dropFunctionIfExists()` |
 | Trigger | `$table->trigger($name)->before('update')` / `->after('insert', 'delete')`, `->forEachStatement()`, `->when($sql)`, `->referencing(newTable: 'arrived', oldTable: 'was')`, `->execute($function)`; `dropTrigger($name)` |
 | Row-level security | `enableRowSecurity()`, `disableRowSecurity()`, `forceRowSecurity()`, `policy($name)->for()->to()->using()->withCheck()`, `dropPolicy($name)` |
+| Composite foreign key | `$table->foreign(['workspace_id', 'note_id'])->references(['workspace_id', 'id'])->on('notes.notes')`: the parent declares `unique(['workspace_id', 'id'])`, and no row can point at another tenant's |
+| Function owner | `functionOwner($name, $arguments, $role)`: hands a function to the role whose rights it runs with (PostgreSQL) |
 | Grants on a table | `grant($privileges, $table, $role)`, `revoke()`; `columns: ['title', 'color']` reaches only those columns |
 | Grants on the rest | `grantSchema($schema, $role, 'usage')` (or `create`), `grantSequence('usage', $sequence, $role)`, `grantFunction($name, $arguments, $role)`, each with its `revoke…()` |
 | Grants on every table | `grantOnAllTables($privileges, $schema, $role)`, `revokeOnAllTables()`: the tables the schema holds now |
@@ -307,6 +352,17 @@ $schema->grant(['select', 'insert', 'update'], 'notes.notes', 'app');
 | Hash partitions | `$table->partitionByHash('workspace_id')` when creating, then `createHashPartitions($of, 256)` (`…_p000` to `…_p255`) or `createHashPartition($name, $of, $modulus, $remainder)` |
 | Change feed | `$table->replicaIdentity()` (`full`; also `default`, `nothing`): a streamed table gives the feed the whole old row |
 | Comments | `$table->comment($text)` on the table, `->comment($text)` on a column or an index |
+
+A migration is nobody, so under FORCE row security its `UPDATE` or `DELETE` silently matches nothing.
+`withoutForcedRowSecurity()` lifts FORCE on that one table for the work and puts it back, inside one
+transaction: a work that throws is rolled back with FORCE in place. FORCE binds only the table's owner, so every
+other role stays under row security throughout:
+
+```php
+$schema->withoutForcedRowSecurity('notes.notes', function () use ($schema): void {
+    $schema->getConnection()->table('notes.notes')->where('status', 'old')->update(['status' => 'archived']);
+});
+```
 
 A grant names one role or a list of them; `public` is every role. A new function can be executed by
 everybody until `revokeFunction($name, $arguments, 'public')`. A `securityDefiner` function runs with
@@ -327,6 +383,7 @@ A statement the database refuses for a reason it names is thrown as a `RefusalEx
 | `CheckViolationException` | `23514` |
 | `NotNullViolationException` | `23502` |
 | `InsufficientPrivilegeException` | `42501` (privileges, row-level security) |
+| `NoDataFoundException` | `P0002` (a function's "missing or not yours", raised as `no_data_found`) |
 | `LockNotAvailableException` | `55P03` |
 | `SerializationFailureException` / `DeadlockException` | `40001` / `40P01`, once the retries are spent |
 
@@ -341,6 +398,31 @@ try {
 `getSqlState()`, `getConstraint()`, `getTable()` and `getColumn()` carry what the database said;
 one it did not name is `null` (PostgreSQL names no table for a unique violation). Any other
 failure stays a plain `QueryException`.
+
+`NoDataFoundException` is a refusal the database raised; `RecordNotFoundException` is the query
+builder's own `firstOrFail()` finding no row. They are different things.
+
+`RefusalMap` turns a refusal into a module's own error and the field it is about, from the
+constraint's name. Each module lists its constraints once; whatever the map does not name is
+thrown again:
+
+```php
+$map = new RefusalMap(
+    forbidden: NoteErrors::FORBIDDEN,
+    notFound: NoteErrors::NOT_FOUND,
+    unique: ['notes_title_live' => [NoteErrors::TITLE_TAKEN, 'title']],
+    foreignKey: ['notes_folder_fk' => [NoteErrors::FOLDER_UNKNOWN, 'folder_id']],
+    check: ['notes_title_length' => [NoteErrors::TITLE_INVALID, 'title']],
+);
+
+try {
+    $db->transaction(fn() => $this->repository->add($dto));
+} catch (RefusalException $refused) {
+    [$error, $field] = $map->read($refused);   // or the refusal is thrown again
+}
+```
+
+Catch outside the transaction: inside, PostgreSQL has already aborted it.
 
 ### Transactions
 
@@ -372,6 +454,40 @@ The commit is never undone for what came after it: when a piece of that work thr
 `AfterCommitException` (the first failure as its previous) is thrown once all of it has run.
 `PHPdot\Contracts\Database\AfterCommitInterface` is the default connection in an application, as
 `TransactionInterface` is.
+
+### Who is asking (PostgreSQL)
+
+Row level security reads who is asking from session settings. Two methods set them; application
+code never calls `set_config` itself.
+
+```php
+// a request or a socket message, once it knows who is asking: for the rest of the borrow
+$db->setting('app.user_id', $userId);
+$db->setting('app.language', 'ar');
+
+// work outside a request (a queue job, a listener): for one transaction only
+$db->withSettings(['app.user_id' => $userId, 'app.workspace_id' => ''], function (DatabaseConnection $db) {
+    // every statement here sees them
+});
+```
+
+`setting()` only records the value: it costs nothing until the connection is used. Before the next
+statement on the write or the read connection, every recorded value that socket does not hold yet
+is sent in one round trip (`SELECT set_config(...), set_config(...)`), so a request that never
+reads the database sends nothing. A reconnect sends them all again before the statement is
+retried; a rollback that undid one, or a failed commit, sends it again. A transaction opened or
+closed with raw SQL (`unprepared('BEGIN')`, the PDO handle) is not seen: use the transaction methods. `reset()`, which the pool runs on every
+returned connection, forgets them, so the next borrower starts with none.
+
+`withSettings()` runs the closure in a transaction with the values set for that transaction only
+(`set_config(name, value, true)`): committed, or rolled back when the closure throws, and in both
+cases the values are gone afterwards. Called inside an open transaction it does not open another:
+it sets the values in that transaction and puts the earlier values back when the closure ends.
+
+A name is two plain words joined by a dot (`app.user_id`); anything else is refused. The value is
+always bound, never written into the SQL. Both methods throw on another driver. The package never
+knows which names an application uses. An unset name reads as NULL, and one cleared by `reset()`
+as `''`; policies read them as `NULLIF(current_setting('app.user_id', true), '')`.
 
 ### Read/write splitting
 
@@ -407,7 +523,7 @@ graph TD
     QB["Query\\Builder<br/><br/>fluent select/insert/update/delete"]
     SB["Schema\\SchemaBuilder + Blueprint<br/><br/>create / alter / drop tables"]
     MIG["Migration\\Migrator<br/><br/>run / rollback / pretend, tracked in a repository"]
-    CONN["DatabaseConnection<br/><br/>read/write routing, sticky mode,<br/>reconnection, slow-query logging"]
+    CONN["DatabaseConnection<br/><br/>read/write routing, sticky mode,<br/>reconnection, slow-query logging,<br/>reset for the next borrower"]
     GRAMMAR["Grammars<br/><br/>MySql / Postgres / Sqlite<br/>query + schema dialects"]
     DBAL["Doctrine DBAL<br/><br/>primary + replica PDO connections"]
 

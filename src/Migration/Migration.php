@@ -19,6 +19,13 @@ use PHPdot\Database\Schema\SchemaBuilder;
 abstract class Migration
 {
     /**
+     * Whether the migration and the row recording it run inside one transaction, where the driver can undo table
+     * changes (PostgreSQL, SQLite). Only a migration that cannot run inside one (`CREATE INDEX CONCURRENTLY`) sets
+     * it false, and is then written to be safe to run again.
+     */
+    public bool $withinTransaction = true;
+
+    /**
      * Run the migration.
      *
      * @param SchemaBuilder $schema The schema builder for DDL operations

@@ -18,11 +18,14 @@ use PHPdot\Database\Exception\CheckViolationException;
 use PHPdot\Database\Exception\ForeignKeyViolationException;
 use PHPdot\Database\Exception\InsufficientPrivilegeException;
 use PHPdot\Database\Exception\LockNotAvailableException;
+use PHPdot\Database\Exception\NoDataFoundException;
 use PHPdot\Database\Exception\NotNullViolationException;
 use PHPdot\Database\Exception\QueryException;
 use PHPdot\Database\Exception\RefusalException;
 use PHPdot\Database\Exception\SerializationFailureException;
 use PHPdot\Database\Exception\UniqueViolationException;
+use PHPdot\Database\RefusalMap;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 
@@ -52,6 +55,7 @@ final class RefusalsTest extends PostgreSqlTestCase
         if ($this->db->isConnected()) {
             $this->db->unprepared('DROP TABLE IF EXISTS refusal_notes, refusal_folders CASCADE');
             $this->db->unprepared('DROP ROLE IF EXISTS refusal_reader');
+            $this->db->unprepared('DROP FUNCTION IF EXISTS refusal_note_title(int)');
         }
 
         parent::tearDown();
@@ -158,6 +162,82 @@ final class RefusalsTest extends PostgreSqlTestCase
         }
     }
 
+    #[Test]
+    public function aFunctionsMissingOrNotYoursIsRefusedAsNoDataFound(): void
+    {
+        $this->noteFunction();
+
+        $refusal = $this->refused(NoDataFoundException::class, fn(): mixed => $this->db->selectOne('SELECT refusal_note_title(?) AS title', [99]));
+
+        self::assertSame('P0002', $refusal->getSqlState());
+        self::assertSame(['title' => 'first'], $this->db->selectOne('SELECT refusal_note_title(?) AS title', [1]));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string|null}>
+     */
+    public static function mapped(): iterable
+    {
+        yield 'a unique violation, by its index' => ['unique', 'title_taken', 'title'];
+        yield 'a foreign key, by its name' => ['foreignKey', 'folder_unknown', 'folder_id'];
+        yield 'a check, by its name' => ['check', 'title_invalid', 'title'];
+        yield 'an insufficient privilege' => ['privilege', 'forbidden', null];
+        yield 'a function\'s no_data_found' => ['noData', 'not_found', null];
+    }
+
+    #[Test]
+    #[DataProvider('mapped')]
+    public function aRefusalBecomesTheModulesErrorOnTheFieldItsConstraintNames(string $refused, string $error, string|null $field): void
+    {
+        self::assertSame([$error, $field], $this->map()->read($this->provoke($refused)));
+    }
+
+    #[Test]
+    public function aRefusalAtCommitIsTheSameTypedRefusalAndTheMapReadsIt(): void
+    {
+        $this->db->unprepared('ALTER TABLE refusal_notes ALTER CONSTRAINT refusal_notes_folder_fk DEFERRABLE INITIALLY DEFERRED');
+
+        $refusal = $this->refused(ForeignKeyViolationException::class, fn(): bool => $this->db->transaction(static fn(DatabaseConnection $db): bool => $db->insert('INSERT INTO refusal_notes VALUES (2, 9, ?)', ['late'])));
+
+        self::assertSame(['23503', 'COMMIT'], [$refusal->getSqlState(), $refusal->getSql()]);
+        self::assertSame(['folder_unknown', 'folder_id'], $this->map()->read($refusal));
+        self::assertSame(0, $this->db->transactionLevel());
+        self::assertSame(['n' => 1], $this->db->selectOne('SELECT count(*) AS n FROM refusal_notes'));
+    }
+
+    #[Test]
+    public function theMapTellsWhichConstraintsItNamesByKind(): void
+    {
+        self::assertSame([
+            'unique' => ['refusal_notes_title_unique'],
+            'foreignKey' => ['refusal_notes_folder_fk'],
+            'check' => ['refusal_notes_title_length'],
+        ], $this->map()->constraints());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function unmapped(): iterable
+    {
+        yield 'a refusal of a kind the map has no list for' => ['notNull'];
+        yield 'a constraint the map does not name' => ['unlisted'];
+    }
+
+    #[Test]
+    #[DataProvider('unmapped')]
+    public function aRefusalTheMapDoesNotNameIsThrownAgain(string $refused): void
+    {
+        $refusal = $this->provoke($refused);
+
+        try {
+            $this->map()->read($refusal);
+            self::fail('A refusal the map does not name was read.');
+        } catch (RefusalException $thrown) {
+            self::assertSame($refusal, $thrown);
+        }
+    }
+
     /**
      * @template T of RefusalException
      *
@@ -177,6 +257,69 @@ final class RefusalsTest extends PostgreSqlTestCase
         }
 
         self::fail('the database refused nothing');
+    }
+
+    /**
+     * @return RefusalMap<string>
+     */
+    private function map(): RefusalMap
+    {
+        return new RefusalMap(
+            forbidden: 'forbidden',
+            notFound: 'not_found',
+            unique: ['refusal_notes_title_unique' => ['title_taken', 'title']],
+            foreignKey: ['refusal_notes_folder_fk' => ['folder_unknown', 'folder_id']],
+            check: ['refusal_notes_title_length' => ['title_invalid', 'title']],
+        );
+    }
+
+    private function provoke(string $refused): RefusalException
+    {
+        if ($refused === 'privilege') {
+            $this->db->unprepared('CREATE ROLE refusal_reader');
+            $this->db->unprepared('SET ROLE refusal_reader');
+
+            try {
+                return $this->refused(InsufficientPrivilegeException::class, fn(): int => $this->db->delete('DELETE FROM refusal_notes'));
+            } finally {
+                $this->db->unprepared('RESET ROLE');
+            }
+        }
+
+        if ($refused === 'noData') {
+            $this->noteFunction();
+
+            return $this->refused(NoDataFoundException::class, fn(): mixed => $this->db->selectOne('SELECT refusal_note_title(?)', [99]));
+        }
+
+        if ($refused === 'unlisted') {
+            $this->db->unprepared('ALTER TABLE refusal_notes ADD CONSTRAINT refusal_notes_id_small CHECK (id < 100)');
+
+            return $this->refused(CheckViolationException::class, fn(): bool => $this->db->insert('INSERT INTO refusal_notes VALUES (100, 1, ?)', ['x']));
+        }
+
+        [$class, $row] = match ($refused) {
+            'unique' => [UniqueViolationException::class, [2, 1, 'first']],
+            'foreignKey' => [ForeignKeyViolationException::class, [2, 9, 'x']],
+            'check' => [CheckViolationException::class, [2, 1, 'too long']],
+            default => [NotNullViolationException::class, [2, 1, null]],
+        };
+
+        return $this->refused($class, fn(): bool => $this->db->insert('INSERT INTO refusal_notes VALUES (?, ?, ?)', $row));
+    }
+
+    private function noteFunction(): void
+    {
+        $this->db->unprepared("CREATE OR REPLACE FUNCTION refusal_note_title(wanted int) RETURNS text LANGUAGE plpgsql AS \$\$
+            DECLARE found text;
+            BEGIN
+                SELECT title INTO found FROM refusal_notes WHERE id = wanted;
+                IF found IS NULL THEN
+                    RAISE no_data_found USING MESSAGE = 'The note is not there or not yours.', DETAIL = coalesce(wanted::text, '');
+                END IF;
+                RETURN found;
+            END
+        \$\$");
     }
 
     private function another(): DatabaseConnection

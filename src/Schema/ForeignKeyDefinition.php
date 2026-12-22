@@ -27,12 +27,12 @@ final class ForeignKeyDefinition
     private string $onUpdate = '';
 
     /**
-     * Start a foreign-key definition on the given column.
+     * Start a foreign-key definition on the given column, or columns for a composite key.
      *
-     * @param string $column The local column that references another table
+     * @param string|list<string> $column The local column(s) that reference another table, in the referenced order
      */
     public function __construct(
-        private readonly string $column,
+        private readonly string|array $column,
     ) {}
 
     /**
@@ -142,13 +142,23 @@ final class ForeignKeyDefinition
     }
 
     /**
-     * Get the local column name.
+     * Get the local column name; a composite key's columns joined by an underscore, as its constraint name has them.
      *
      * @return string
      */
     public function getColumn(): string
     {
-        return $this->column;
+        return implode('_', $this->getColumns());
+    }
+
+    /**
+     * Get the local columns, one for a plain key.
+     *
+     * @return list<string>
+     */
+    public function getColumns(): array
+    {
+        return is_array($this->column) ? $this->column : [$this->column];
     }
 
     /**

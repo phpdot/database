@@ -205,6 +205,20 @@ abstract class SchemaGrammar
     }
 
     /**
+     * Compile handing a function to another owner.
+     *
+     * @param string $name The function name, qualified or not
+     * @param string $arguments The argument list it was created with
+     * @param string $role The role that owns it from now on
+     *
+     * @throws SchemaException When the driver has no such functions.
+     */
+    public function compileFunctionOwner(string $name, string $arguments, string $role): string
+    {
+        throw SchemaException::unsupportedOperation('a function', static::DRIVER);
+    }
+
+    /**
      * Compile the creation of one partition of a range-partitioned table.
      *
      * @param string $partition The partition's own table name
@@ -413,14 +427,14 @@ abstract class SchemaGrammar
      */
     protected function compileForeignKey(ForeignKeyDefinition $foreignKey, string $table): string
     {
-        $column = $foreignKey->getColumn();
+        $columns = $foreignKey->getColumns();
         $referencedColumns = $foreignKey->getReferencedColumns();
         $refColumnList = is_array($referencedColumns) ? $referencedColumns : [$referencedColumns];
 
-        $constraintName = $this->tablePrefix . $this->bare($table) . '_' . $column . '_foreign';
+        $constraintName = $this->tablePrefix . $this->bare($table) . '_' . $foreignKey->getColumn() . '_foreign';
 
         $sql = 'CONSTRAINT ' . $this->wrapColumn($constraintName)
-            . ' FOREIGN KEY (' . $this->wrapColumn($column) . ')'
+            . ' FOREIGN KEY (' . implode(', ', array_map(fn(string $c): string => $this->wrapColumn($c), $columns)) . ')'
             . ' REFERENCES ' . $this->wrapTable($foreignKey->getReferencedTable())
             . ' (' . implode(', ', array_map(fn(string $c): string => $this->wrapColumn($c), $refColumnList)) . ')';
 
