@@ -134,6 +134,80 @@ final class SettingsTest extends PostgreSqlTestCase
     }
 
     #[Test]
+    public function a_question_that_sets_the_settings_takes_one_statement(): void
+    {
+        $this->db->setting('app.user_id', 'u-9');
+        $this->db->enableQueryLog();
+        $row = $this->entered('u-9', 'home');
+
+        self::assertSame(['place' => 'home-id'], $row);
+        self::assertSame(['u' => 'u-9', 'p' => 'home-id'], $this->told());
+        self::assertCount(2, $this->db->getQueryLog(), 'nothing was sent before it or after');
+    }
+
+    #[Test]
+    public function what_a_question_set_is_forgotten_by_reset_and_sent_again_after_a_reconnect(): void
+    {
+        $this->entered('u-10', 'home');
+        $this->db->reconnect();
+        self::assertSame(['u' => 'u-10', 'p' => 'home-id'], $this->told());
+
+        self::assertTrue($this->db->reset());
+        self::assertSame(['u' => '', 'p' => ''], $this->told());
+    }
+
+    #[Test]
+    public function what_a_question_set_in_a_transaction_survives_its_rollback(): void
+    {
+        $this->db->beginTransaction();
+        $this->entered('u-11', 'home');
+        $this->db->rollBack();
+
+        self::assertSame(['u' => 'u-11', 'p' => 'home-id'], $this->told());
+    }
+
+    #[Test]
+    public function a_connection_lost_before_the_question_is_made_anew_and_it_is_asked_again(): void
+    {
+        $pid = $this->db->selectOne('SELECT pg_backend_pid() AS pid');
+        self::assertNotNull($pid);
+        $killer = new DatabaseConnection($this->config());
+        $killer->selectOne('SELECT pg_terminate_backend(?)', [$pid['pid']]);
+        $killer->close();
+
+        self::assertSame(['place' => 'home-id'], $this->entered('u-12', 'home'));
+        self::assertSame(['u' => 'u-12', 'p' => 'home-id'], $this->told());
+    }
+
+    #[Test]
+    public function a_question_that_sets_the_settings_is_refused_inside_with_settings(): void
+    {
+        $this->expectException(DatabaseException::class);
+
+        $this->db->withSettings(['app.user_id' => 'local'], fn(): array|null => $this->entered('u-13', 'home'));
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function entered(string $user, string $place): array|null
+    {
+        return $this->db->selectOneSetting(
+            "SELECT place FROM (SELECT ? || '-id' AS place, ?::text AS who) a, LATERAL (SELECT set_config('app.user_id', a.who, false), set_config('app.place', a.place, false)) s",
+            [$place, $user],
+            static fn(array|null $row): array => ['app.user_id' => $user, 'app.place' => is_string($row['place'] ?? null) ? $row['place'] : ''],
+        );
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function told(): array|null
+    {
+        return $this->db->selectOne("SELECT current_setting('app.user_id', true) AS u, current_setting('app.place', true) AS p");
+    }
+
+    #[Test]
     public function with_settings_sets_values_inside_and_takes_them_away_after(): void
     {
         $this->db->setting('app.user_id', 'session');

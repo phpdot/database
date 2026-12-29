@@ -815,6 +815,57 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
     }
 
     /**
+     * Ask one question that sets the session's settings itself (PostgreSQL only): a function that finds out who is asking
+     * and calls `set_config(name, value, false)` with what it found, so the answer and the settings take one round trip.
+     * What was recorded and not sent yet is not sent before it: the question is given those values and sets them too.
+     *
+     * The closure says from the row what the question set, for every setting it sets and whatever it answered: that is
+     * recorded as setting() would and taken as sent, so a value it says and the function did not set is one this
+     * connection believes in and the server does not have.
+     *
+     * @param string $sql The SQL query
+     * @param array<int<0, max>|string, mixed> $bindings Parameter bindings
+     * @param (Closure(array<string, mixed>|null): array<string, string>) $set What it set, from the row it answered; null when it answered none
+     *
+     * @throws DatabaseException When the driver is not PostgreSQL, a name is not a plain `prefix.name`, or inside withSettings(), whose values it would write over
+     * @throws QueryException When the query fails
+     *
+     * @return array<string, mixed>|null
+     */
+    public function selectOneSetting(string $sql, array $bindings, Closure $set): array|null
+    {
+        $this->checkSettings([]);
+
+        if ($this->localSettings !== []) {
+            throw new DatabaseException('A question that sets the session\'s settings is not asked inside withSettings(), whose values it would write over.');
+        }
+
+        $start = microtime(true);
+
+        try {
+            /**
+             * @var array<string, mixed>|null $row
+             */
+            $row = $this->runOnWrite(function (DbalConnection $conn) use ($sql, $bindings, $start): array|null {
+                $rows = $conn->executeQuery($sql, $bindings, $this->paramTypes($bindings))->fetchAllAssociative();
+                $this->logQuery($sql, $bindings, (microtime(true) - $start) * 1000, count($rows));
+
+                return $rows[0] ?? null;
+            }, false);
+        } catch (DbalException $e) {
+            throw QueryException::executionFailed($sql, $bindings, $e->getMessage(), $e);
+        }
+
+        $settings = $set($row);
+        $this->checkSettings($settings);
+        $this->settings = $settings + $this->settings;
+        $this->writeApplied = $settings + $this->writeApplied;
+        $this->appliedInTransaction = $this->appliedInTransaction || $this->transactionLevel() > 0;
+
+        return $row;
+    }
+
+    /**
      * Run work with settings that last only for its transaction (PostgreSQL only): for work outside a request (the
      * change drain, queue workers, timers, a write made as another user). Opens a transaction, sets each with
      * `set_config(name, value, true)`, runs the work and commits; a throw rolls back, and the settings end with the
@@ -1446,31 +1497,36 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
      * @template T
      *
      * @param \Closure(DbalConnection): T $callback
+     * @param bool $synced Whether the recorded settings go first; the callback sets them itself when not
      *
      * @throws DbalException When the query fails, or the connection is lost mid-transaction
      *
      * @return T
      */
-    private function runOnWrite(Closure $callback): mixed
+    private function runOnWrite(Closure $callback, bool $synced = true): mixed
     {
         $this->ensureConnected();
+        $this->used = true;
         $inTransaction = $this->transactionLevel() > 0;
+        $run = function () use ($callback, $synced): mixed {
+            if ($synced) {
+                $this->sync($this->dbal);
+            }
 
-        try {
-            $this->sync($this->dbal);
             $result = $callback($this->dbal);
             $this->recordsModified = true;
 
             return $result;
+        };
+
+        try {
+            return $run();
         } catch (DbalException $e) {
             if ($this->isConnectionLost($e)) {
                 if (!$inTransaction) {
                     $this->reconnect();
-                    $this->sync($this->dbal);
-                    $result = $callback($this->dbal);
-                    $this->recordsModified = true;
 
-                    return $result;
+                    return $run();
                 }
 
                 $this->markLost();

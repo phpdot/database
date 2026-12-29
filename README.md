@@ -503,6 +503,17 @@ returned connection, forgets them, so the next borrower starts with none.
 cases the values are gone afterwards. Called inside an open transaction it does not open another:
 it sets the values in that transaction and puts the earlier values back when the closure ends.
 
+A question may find out who is asking and set the settings itself, in one round trip: a function that calls
+`set_config(name, value, false)`. `selectOneSetting()` asks it without sending what was recorded before, so it is given
+those values too, and the closure says from the row what it set:
+
+```php
+$row = $db->selectOneSetting('SELECT * FROM app.enter(?, ?)', [$userId, $address], fn(array|null $row): array => [
+    'app.user_id' => $userId,
+    'app.workspace_id' => $row['workspace_id'] ?? '',
+]);
+```
+
 A name is two plain words joined by a dot (`app.user_id`); anything else is refused. The value is
 always bound, never written into the SQL. Both methods throw on another driver. The package never
 knows which names an application uses. An unset name reads as NULL, and one cleared by `reset()`
