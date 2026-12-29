@@ -28,7 +28,7 @@ final class KeepingConnection extends AbstractConnectionMiddleware
 
     public function prepare(string $sql): Statement
     {
-        return $this->statements->keeps($sql) ? new KeepingStatement($this->statements, $sql) : parent::prepare($sql);
+        return $this->statements->keeps($sql) || KeptStatements::isPlannedWithItsValues($sql) ? new KeepingStatement($this->statements, $sql) : parent::prepare($sql);
     }
 
     public function query(string $sql): Result

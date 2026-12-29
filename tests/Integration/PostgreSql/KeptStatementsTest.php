@@ -13,8 +13,10 @@ declare(strict_types=1);
 namespace PHPdot\Database\Tests\Integration\PostgreSql;
 
 use Closure;
+use Pdo\Pgsql;
 use PHPdot\Database\Connection\ConnectionOptions;
 use PHPdot\Database\Connection\Postgres\PostgresConfig;
+use PHPdot\Database\Connection\Postgres\Statements\KeptStatements;
 use PHPdot\Database\DatabaseConnection;
 use PHPdot\Database\Exception\QueryException;
 use PHPdot\Database\Exception\UniqueViolationException;
@@ -104,6 +106,47 @@ final class KeptStatementsTest extends PostgreSqlTestCase
         self::assertSame([], $this->held($this->db));
     }
 
+    /**
+     * EXPLAIN always looks at the values, so what a real run took is asked of `auto_explain`.
+     */
+    #[Test]
+    public function aQueryPlannedWithItsValuesIsSoWhereTheServerPlansForAnyValue(): void
+    {
+        $native = $this->native();
+        $native->exec("LOAD 'auto_explain'");
+        $native->exec('SET auto_explain.log_min_duration = 0');
+        $native->exec('SET auto_explain.log_level = notice');
+        $native->exec('SET auto_explain.log_format = text');
+        $native->exec('SET enable_seqscan = off');
+        $native->exec('SET plan_cache_mode = force_generic_plan');
+        $said = '';
+        $native->setNoticeCallback(static function (string $notice) use (&$said): void {
+            $said .= $notice;
+        });
+
+        self::assertSame(['id' => 7, 'owner' => 'bob'], $this->db->table('kept_notes')->where('id', 7)->first());
+        self::assertStringContainsString('(id = $1)', $said);
+
+        $said = '';
+        self::assertSame(['id' => 7, 'owner' => 'bob'], $this->db->table('kept_notes')->where('id', 7)->plannedWithItsValues()->first());
+        self::assertStringContainsString('(id = 7)', $said);
+
+        $said = '';
+        self::assertSame(['id' => 7, 'owner' => 'bob'], $this->db->table('kept_notes')->where('id', 7)->first());
+        self::assertStringContainsString('(id = $1)', $said);
+    }
+
+    #[Test]
+    public function aQueryPlannedWithItsValuesReadsEachValueAsAnyOther(): void
+    {
+        $values = [41, false, "o'ne\\ ? :x \$1 -- /*", null, '{01a2987e-c6a3-7f27-b543-50c67570b0a7}', -3, 'سر', 1.5];
+        $sql = 'SELECT ?::int + 1 AS n, ?::bool AS f, ?::text AS a, ?::text AS z, ?::uuid[] AS u, 1 - ?::int AS less, ?::text AS uni, ?::numeric AS part';
+        $asked = $this->db->selectOne($sql, $values);
+
+        self::assertSame($values[2], $asked['a'] ?? null);
+        self::assertSame($asked, $this->db->selectOne($sql . ' ' . KeptStatements::WITH_VALUES, $values));
+    }
+
     #[Test]
     public function theyOutliveTheBorrower(): void
     {
@@ -175,6 +218,50 @@ final class KeptStatementsTest extends PostgreSqlTestCase
         $this->elsewhere('ALTER TABLE kept_notes ADD COLUMN words text NOT NULL DEFAULT \'none\'');
 
         self::assertSame(['id' => 1, 'owner' => 'bob', 'words' => 'none'], $this->db->selectOne('SELECT * FROM kept_notes WHERE id = ?', [1]));
+    }
+
+    #[Test]
+    public function aColumnOfAnotherTypeTakesItsValuesAtOnce(): void
+    {
+        $sql = 'UPDATE kept_notes SET id = ? WHERE id = ?';
+        self::assertSame(1, $this->db->affectingStatement($sql, [101, 1]));
+        $this->elsewhere('ALTER TABLE kept_notes ALTER COLUMN id TYPE bigint');
+
+        self::assertSame(1, $this->db->affectingStatement($sql, [5_000_000_000, 101]));
+        self::assertSame('bob', $this->db->selectOne('SELECT owner FROM kept_notes WHERE id = ?', [5_000_000_000])['owner'] ?? null);
+    }
+
+    #[Test]
+    public function insideATransactionAValueRefusedByAnOldStatementIsTakenAfterIt(): void
+    {
+        $sql = 'UPDATE kept_notes SET id = ? WHERE id = ?';
+        $this->db->affectingStatement($sql, [101, 1]);
+        $this->elsewhere('ALTER TABLE kept_notes ALTER COLUMN id TYPE bigint');
+        $this->db->beginTransaction();
+
+        try {
+            $this->db->affectingStatement($sql, [5_000_000_000, 101]);
+            self::fail('the transaction ended by it');
+        } catch (QueryException) {
+        }
+
+        $this->db->rollBack();
+        self::assertSame(1, $this->db->affectingStatement($sql, [5_000_000_000, 101]));
+    }
+
+    #[Test]
+    public function aValueThatIsWrongIsStillRefused(): void
+    {
+        $sql = 'SELECT owner FROM kept_notes WHERE id = ?::int';
+        $this->db->select($sql, [1]);
+
+        try {
+            $this->db->select($sql, ['no number']);
+            self::fail('it is no number');
+        } catch (QueryException) {
+        }
+
+        self::assertSame('ann', $this->db->selectOne($sql, [2])['owner'] ?? null);
     }
 
     #[Test]
@@ -374,6 +461,14 @@ final class KeptStatementsTest extends PostgreSqlTestCase
         }
 
         return $runs;
+    }
+
+    private function native(): Pgsql
+    {
+        $native = $this->db->getPdo();
+        self::assertInstanceOf(Pgsql::class, $native);
+
+        return $native;
     }
 
     private function numbered(string $sql): string

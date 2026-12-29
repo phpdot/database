@@ -45,6 +45,12 @@ final class KeptStatements
     private const array REFUSED = ['0A000', '26000'];
 
     /**
+     * The classes of what a value is refused for (out of range, of another type). A statement keeps the types its values
+     * had when it was prepared, so after a column took another type it may refuse what the table would take.
+     */
+    private const array VALUE_REFUSED = ['22', '42'];
+
+    /**
      * The one used longest ago first.
      *
      * @var array<string, KeptStatement>
@@ -55,6 +61,13 @@ final class KeptStatements
      * Refused inside a transaction that is not over yet.
      */
     private bool $isRefused = false;
+
+    /**
+     * Those that refused a value inside a transaction that is not over yet: they go when it is.
+     *
+     * @var array<string, true>
+     */
+    private array $doubted = [];
 
     /**
      * @param Connection $connection The driver's own, which keeps nothing
@@ -73,7 +86,12 @@ final class KeptStatements
      */
     public function keeps(string $sql): bool
     {
-        return isset($this->kept[$sql]) || (!str_contains($sql, ';') && !str_contains($sql, self::WITH_VALUES) && preg_match('/^[\s(]*(?:select|with|insert|update|delete|merge|values)\b/i', $sql) === 1);
+        return isset($this->kept[$sql]) || (!str_contains($sql, ';') && !self::isPlannedWithItsValues($sql) && preg_match('/^[\s(]*(?:select|with|insert|update|delete|merge|values)\b/i', $sql) === 1);
+    }
+
+    public static function isPlannedWithItsValues(string $sql): bool
+    {
+        return str_contains($sql, self::WITH_VALUES);
     }
 
     /**
@@ -83,13 +101,22 @@ final class KeptStatements
      */
     public function run(string $sql, array $values): Result
     {
+        if (self::isPlannedWithItsValues($sql)) {
+            return $this->withItsValues($sql, $values);
+        }
+
         if ($this->isRefused && !$this->native->inTransaction()) {
             $this->forget();
         }
 
+        if ($this->doubted !== [] && !$this->native->inTransaction()) {
+            $this->kept = array_diff_key($this->kept, $this->doubted);
+            $this->doubted = [];
+        }
+
         $statement = $this->kept[$sql] ?? null;
 
-        if ($this->isRefused || ($statement !== null && !$statement->isFree($values)) || self::isBinary($values)) {
+        if ($this->isRefused || isset($this->doubted[$sql]) || ($statement !== null && !$statement->isFree($values)) || self::isBinary($values)) {
             return $this->once($sql, $values);
         }
 
@@ -98,6 +125,10 @@ final class KeptStatements
         try {
             $answer = $statement->run($values);
         } catch (Exception $refused) {
+            if ($statement->hasRun && in_array(substr((string) $refused->getSQLState(), 0, 2), self::VALUE_REFUSED, true)) {
+                return $this->doubt($sql, $values, $refused);
+            }
+
             if (!$statement->hasRun || !in_array($refused->getSQLState(), self::REFUSED, true)) {
                 throw $refused;
             }
@@ -127,9 +158,31 @@ final class KeptStatements
         return $answer;
     }
 
+    /**
+     * Whether the value is wrong or the statement old, only one planned from nothing can say. A transaction has ended by
+     * the refusal, so there the caller hears it, and the statement goes when the transaction is over.
+     *
+     * @param array<int|string, array{mixed, ParameterType}> $values
+     *
+     * @throws Exception What the server refuses from that one too
+     */
+    private function doubt(string $sql, array $values, Exception $refused): Result
+    {
+        if ($this->native->inTransaction()) {
+            $this->doubted[$sql] = true;
+
+            throw $refused;
+        }
+
+        unset($this->kept[$sql]);
+
+        return $this->once($sql, $values);
+    }
+
     private function forget(): void
     {
         $this->isRefused = false;
+        $this->doubted = [];
         $this->kept = [];
     }
 
@@ -147,6 +200,23 @@ final class KeptStatements
             return new KeptStatement($this->connection->prepare($sql), $params);
         } finally {
             $this->native->setAttribute(Pgsql::ATTR_DISABLE_PREPARES, true);
+        }
+    }
+
+    /**
+     * The driver quotes the values into the statement. Sent apart from it, they are not looked at where the server is told
+     * to plan for any value (`plan_cache_mode = force_generic_plan`), a statement nobody keeps included.
+     *
+     * @param array<int|string, array{mixed, ParameterType}> $values
+     */
+    private function withItsValues(string $sql, array $values): Result
+    {
+        $this->native->setAttribute(PDO::ATTR_EMULATE_PREPARES, true);
+
+        try {
+            return $this->once($sql, $values);
+        } finally {
+            $this->native->setAttribute(PDO::ATTR_EMULATE_PREPARES, false);
         }
     }
 

@@ -159,15 +159,18 @@ instead of each time. Nothing is written for it, and everything sent through `Da
 
 - At most `'keptStatements' => 200` for each connection (0 keeps none); the one used longest ago goes first. An `IN`
   list of another length is another SQL. Behind a pooler that hands each transaction another session, set 0.
-- Nothing of a borrower is in one: `RESET ALL` leaves them, a plan never holds the value of a setting, and one that hangs
+- Nothing of a borrower is in one: `RESET ALL` leaves them, a plan never holds the value of a setting (but a literal such as `'now'::timestamptz` is
+  read once, as the statement is prepared: write `now()`), and one that hangs
   on row security is planned anew for another role.
 - After a migration the server may refuse one (`cached plan must not change result type`). It is prepared anew and asked
   once more, and the caller never knows; inside a transaction the refusal has already ended it, so there the caller
-  hears it, and the connection keeps none of them after.
+  hears it, and the connection keeps none of them after. The same for one that refuses a value because a column took
+  another type since: outside a transaction it is asked anew, and only what the server still refuses then is heard.
 - PostgreSQL makes a plan with the values the first five times, and then one for anybody when it guesses that to be no
   dearer. That guess can be wrong where a few hold most of the rows. A query that is only right with its values says so
   with `->plannedWithItsValues()` (in raw SQL, `KeptStatements::WITH_VALUES`, a comment) and is not kept; which ones are, shows
-  under `SET plan_cache_mode = force_generic_plan`. An index with a `WHERE` needs its condition written, not bound: a plan
+  under `SET plan_cache_mode = force_generic_plan`. Its values are quoted into it by the driver, so it is planned with them
+  under that setting too; with `'keptStatements' => 0` they are sent apart, and the setting decides. An index with a `WHERE` needs its condition written, not bound: a plan
   made for anybody knows no value.
 
 ### Query builder
