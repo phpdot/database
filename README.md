@@ -21,9 +21,9 @@ driver-specific grammars.
 |---|---|
 | PHP | `>= 8.5` |
 | `doctrine/dbal` | `^4.4` |
-| `phpdot/console` | `^0.8` |
-| `phpdot/contracts` | `^0.8` |
-| `phpdot/path` | `^0.8` |
+| `phpdot/console` | `^0.9` |
+| `phpdot/contracts` | `^0.9` |
+| `phpdot/path` | `^0.9` |
 | `psr/container` | `^2.0` |
 | `symfony/console` | `^8.0` |
 
