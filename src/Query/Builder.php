@@ -21,6 +21,7 @@ use InvalidArgumentException;
 use PHPdot\Contracts\Pagination\CursorPaginator;
 use PHPdot\Contracts\Pagination\Paginator;
 use PHPdot\Contracts\Pagination\WindowPaginator;
+use PHPdot\Database\Connection\Postgres\Statements\KeptStatements;
 use PHPdot\Database\DatabaseConnection;
 use PHPdot\Database\Exception\InvalidCursorException;
 use PHPdot\Database\Exception\RecordNotFoundException;
@@ -150,6 +151,8 @@ final class Builder
     private array $ctes = [];
 
     private bool $useWrite = false;
+
+    private bool $withItsValues = false;
 
     /**
      * @var array<string, string>
@@ -1319,6 +1322,20 @@ final class Builder
     }
 
     /**
+     * Have the database plan this query with its values each time it is asked, where a PostgreSQL connection otherwise
+     * keeps the statement and may run it by one plan made for any value: for a read that plan would be wrong for, as one
+     * that finds a few rows of somebody's among the many of somebody else's.
+     *
+     * @return Builder
+     */
+    public function plannedWithItsValues(): self
+    {
+        $this->withItsValues = true;
+
+        return $this;
+    }
+
+    /**
      * Add a UNION to the query.
      *
      * @param self $query The query to union with
@@ -2417,7 +2434,7 @@ final class Builder
      */
     public function toSql(): string
     {
-        return $this->grammar->compileSelect($this->toQueryArray());
+        return $this->grammar->compileSelect($this->toQueryArray()) . ($this->withItsValues ? ' ' . KeptStatements::WITH_VALUES : '');
     }
 
     /**

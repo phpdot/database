@@ -30,6 +30,8 @@ final readonly class ConnectionOptions
      * @param string $connection The connection's name in config/database.php, written in its query logs
      * @param bool $logBindings Write the bound values in query.executed too: off by default, refused in production,
      *                          for a developer's machine only (values carry emails, hashes and tokens)
+     * @param int $keptStatements How many prepared statements each connection keeps and runs again, on PostgreSQL (must
+     *                            not be negative); 0 behind a pooler that hands each transaction another session
      *
      * @throws InvalidArgumentException When a numeric bound is out of range
      */
@@ -42,6 +44,7 @@ final readonly class ConnectionOptions
         public int $slowQueryThreshold = 100,
         public string $connection = '',
         public bool $logBindings = false,
+        public int $keptStatements = 200,
     ) {
         if ($maxRetries < 1) {
             throw new InvalidArgumentException("maxRetries must be at least 1, got {$maxRetries}.");
@@ -53,6 +56,10 @@ final readonly class ConnectionOptions
 
         if ($slowQueryThreshold < 0) {
             throw new InvalidArgumentException("slowQueryThreshold must not be negative, got {$slowQueryThreshold}.");
+        }
+
+        if ($keptStatements < 0) {
+            throw new InvalidArgumentException("keptStatements must not be negative, got {$keptStatements}.");
         }
     }
 
@@ -77,6 +84,7 @@ final readonly class ConnectionOptions
             slowQueryThreshold: ConfigValue::int($block, 'slowQueryThreshold', 100),
             connection: $connection,
             logBindings: ConfigValue::bool($block, 'logBindings', false),
+            keptStatements: ConfigValue::int($block, 'keptStatements', 200),
         );
     }
 }

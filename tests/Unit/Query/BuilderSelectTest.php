@@ -265,6 +265,15 @@ final class BuilderSelectTest extends TestCase
     }
 
     #[Test]
+    public function aQueryPlannedWithItsValuesSaysSoWhereverItStands(): void
+    {
+        $query = $this->builder()->where('id', 1)->plannedWithItsValues();
+
+        self::assertSame('SELECT * FROM `users` WHERE `id` = ? /* planned with its values */', $query->toSql());
+        self::assertSame('SELECT * FROM `users` WHERE `id` = ? LIMIT 1 /* planned with its values */', (clone $query)->limit(1)->toSql());
+    }
+
+    #[Test]
     public function sharedLock(): void
     {
         $sql = $this->builder()->sharedLock()->toSql();

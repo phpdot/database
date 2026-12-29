@@ -134,7 +134,7 @@ no round trip. One that was used is cleaned, and the next borrower never inherit
   never saw (the driver asks the server);
 - on PostgreSQL, every setting the borrower changed with `SET` or `set_config(..., false)`,
   whatever its name, through `RESET ALL`, and a role taken with `SET ROLE`, through
-  `SET SESSION AUTHORIZATION DEFAULT`. Prepared statements and temporary tables stay
+  `SET SESSION AUTHORIZATION DEFAULT`. The prepared statements the connection keeps stay (below), and temporary tables
   (`DISCARD ALL` is not used); so do session advisory locks, `LISTEN` and `WITH HOLD`
   cursors, which `RESET ALL` does not touch. The client encoding the connection was opened with is set
   again, since the driver sets it with `SET NAMES` after connecting;
@@ -149,6 +149,25 @@ On MySQL only the transaction and the flags are cleared: session variables, temp
 `LOCK TABLES` and named locks can still pass to the next borrower. The mainstream clear is the
 protocol's `COM_RESET_CONNECTION`, which PDO does not expose. On SQLite other pragmas, attached
 databases and temporary tables can pass too; SQLite has no reset for them.
+
+#### The statements a connection keeps (PostgreSQL)
+
+A PostgreSQL connection keeps every question it prepared (`SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`,
+`VALUES`), by its SQL, for its own life, and runs the same one again by its name: the server reads and plans it once
+instead of each time. Nothing is written for it, and everything sent through `DatabaseConnection` has it.
+
+- At most `'keptStatements' => 200` for each connection (0 keeps none); the one used longest ago goes first. An `IN`
+  list of another length is another SQL. Behind a pooler that hands each transaction another session, set 0.
+- Nothing of a borrower is in one: `RESET ALL` leaves them, a plan never holds the value of a setting, and one that hangs
+  on row security is planned anew for another role.
+- After a migration the server may refuse one (`cached plan must not change result type`). It is prepared anew and asked
+  once more, and the caller never knows; inside a transaction the refusal has already ended it, so there the caller
+  hears it, and the connection keeps none of them after.
+- PostgreSQL makes a plan with the values the first five times, and then one for anybody when it guesses that to be no
+  dearer. That guess can be wrong where a few hold most of the rows. A query that is only right with its values says so
+  with `->plannedWithItsValues()` (in raw SQL, `KeptStatements::WITH_VALUES`, a comment) and is not kept; which ones are, shows
+  under `SET plan_cache_mode = force_generic_plan`. An index with a `WHERE` needs its condition written, not bound: a plan
+  made for anybody knows no value.
 
 ### Query builder
 

@@ -1,0 +1,182 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * The statements one PostgreSQL connection has prepared, by their SQL, for the connection's life: the same question
+ * asked again is run by its name, and the server neither reads nor plans it anew.
+ *
+ * The server drops a prepared statement when its object here is let go of, so the objects are what is kept: at most so
+ * many, the one used longest ago the first to go. A list of ids of another length is another SQL.
+ *
+ * What cleans a connection for its next borrower (`RESET ALL`) leaves them, and nothing of a borrower is in them: a
+ * plan never holds the value of a setting, which is read as the statement runs, and one that hangs on the role
+ * (row security) is planned anew when the role is another.
+ *
+ * A migration may change what a kept statement answers with, or something else may have dropped it from the session:
+ * the server then refuses it once. All of them are let go of, and the question is prepared anew and asked again; but
+ * never inside a transaction, which the refusal has already ended: there the caller hears it, and they are let go of
+ * once the transaction is over.
+ *
+ * @author Omar Hamdan <omar@phpdot.com>
+ * @license MIT
+ */
+
+namespace PHPdot\Database\Connection\Postgres\Statements;
+
+use Doctrine\DBAL\Driver\Connection;
+use Doctrine\DBAL\Driver\Exception;
+use Doctrine\DBAL\Driver\Result;
+use Doctrine\DBAL\ParameterType;
+use PDO;
+use Pdo\Pgsql;
+
+final class KeptStatements
+{
+    /**
+     * Written anywhere in a statement, it is planned with its values each time it is asked, and never kept.
+     */
+    public const string WITH_VALUES = '/* planned with its values */';
+
+    /**
+     * `feature_not_supported` is the state of "cached plan must not change result type", whose words are in the
+     * server's language; `invalid_sql_statement_name` says the session holds no such statement any more.
+     */
+    private const array REFUSED = ['0A000', '26000'];
+
+    /**
+     * The one used longest ago first.
+     *
+     * @var array<string, KeptStatement>
+     */
+    private array $kept = [];
+
+    /**
+     * Refused inside a transaction that is not over yet.
+     */
+    private bool $isRefused = false;
+
+    /**
+     * @param Connection $connection The driver's own, which keeps nothing
+     * @param PDO $native The same connection as PDO has it
+     * @param int $limit How many are kept at most
+     */
+    public function __construct(
+        private readonly Connection $connection,
+        private readonly PDO $native,
+        private readonly int $limit,
+    ) {}
+
+    /**
+     * Whether it is a question the server plans, and one alone: nothing else gains by being prepared, and some of it
+     * cannot be.
+     */
+    public function keeps(string $sql): bool
+    {
+        return isset($this->kept[$sql]) || (!str_contains($sql, ';') && !str_contains($sql, self::WITH_VALUES) && preg_match('/^[\s(]*(?:select|with|insert|update|delete|merge|values)\b/i', $sql) === 1);
+    }
+
+    /**
+     * @param array<int|string, array{mixed, ParameterType}> $values By position or name
+     *
+     * @throws Exception What the server refuses
+     */
+    public function run(string $sql, array $values): Result
+    {
+        if ($this->isRefused && !$this->native->inTransaction()) {
+            $this->forget();
+        }
+
+        $statement = $this->kept[$sql] ?? null;
+
+        if ($this->isRefused || ($statement !== null && !$statement->isFree($values)) || self::isBinary($values)) {
+            return $this->once($sql, $values);
+        }
+
+        $statement ??= $this->prepared($sql, array_keys($values));
+
+        try {
+            $answer = $statement->run($values);
+        } catch (Exception $refused) {
+            if (!$statement->hasRun || !in_array($refused->getSQLState(), self::REFUSED, true)) {
+                throw $refused;
+            }
+
+            if ($this->native->inTransaction()) {
+                $this->isRefused = true;
+
+                throw $refused;
+            }
+
+            $this->forget();
+
+            return $this->run($sql, $values);
+        }
+
+        /**
+         * Used last, so it stands last. The first goes only now that this one ran: a transaction that is broken would
+         * refuse to drop it on the server.
+         */
+        unset($this->kept[$sql]);
+        $this->kept[$sql] = $statement;
+
+        if (count($this->kept) > $this->limit) {
+            array_shift($this->kept);
+        }
+
+        return $answer;
+    }
+
+    private function forget(): void
+    {
+        $this->isRefused = false;
+        $this->kept = [];
+    }
+
+    /**
+     * Prepared on the server as it runs for the first time: the connection's own setting, which has every statement
+     * sent whole and planned from nothing, is lifted for this one alone.
+     *
+     * @param list<int|string> $params
+     */
+    private function prepared(string $sql, array $params): KeptStatement
+    {
+        $this->native->setAttribute(Pgsql::ATTR_DISABLE_PREPARES, false);
+
+        try {
+            return new KeptStatement($this->connection->prepare($sql), $params);
+        } finally {
+            $this->native->setAttribute(Pgsql::ATTR_DISABLE_PREPARES, true);
+        }
+    }
+
+    /**
+     * @param array<int|string, array{mixed, ParameterType}> $values
+     */
+    private function once(string $sql, array $values): Result
+    {
+        $statement = $this->connection->prepare($sql);
+
+        foreach ($values as $param => [$value, $type]) {
+            $statement->bindValue($param, $value, $type);
+        }
+
+        return $statement->execute();
+    }
+
+    /**
+     * A value sent as bytes makes another statement of the same SQL.
+     *
+     * @param array<int|string, array{mixed, ParameterType}> $values
+     */
+    private static function isBinary(array $values): bool
+    {
+        foreach ($values as [, $type]) {
+            if ($type === ParameterType::BINARY || $type === ParameterType::LARGE_OBJECT) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

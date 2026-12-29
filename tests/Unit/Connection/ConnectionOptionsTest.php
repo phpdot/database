@@ -22,6 +22,7 @@ final class ConnectionOptionsTest extends TestCase
         self::assertSame(3, $options->maxRetries);
         self::assertSame(200, $options->retryDelayMs);
         self::assertSame(100, $options->slowQueryThreshold);
+        self::assertSame(200, $options->keptStatements);
     }
 
     #[Test]
@@ -47,6 +48,7 @@ final class ConnectionOptionsTest extends TestCase
             'maxRetries' => '5',
             'retryDelayMs' => '500',
             'slowQueryThreshold' => '250',
+            'keptStatements' => '0',
         ]);
 
         self::assertSame('app_', $options->prefix);
@@ -55,6 +57,16 @@ final class ConnectionOptionsTest extends TestCase
         self::assertSame(5, $options->maxRetries);
         self::assertSame(500, $options->retryDelayMs);
         self::assertSame(250, $options->slowQueryThreshold);
+        self::assertSame(0, $options->keptStatements);
+    }
+
+    #[Test]
+    public function aNegativeNumberOfKeptStatementsThrows(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('keptStatements must not be negative, got -1.');
+
+        new ConnectionOptions(keptStatements: -1);
     }
 
     #[Test]

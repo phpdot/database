@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace PHPdot\Database;
 
 use Closure;
+use Doctrine\DBAL\Configuration;
 use Doctrine\DBAL\Connection as DbalConnection;
 use Doctrine\DBAL\Driver\Exception as DbalDriverException;
 use Doctrine\DBAL\DriverManager;
@@ -27,6 +28,7 @@ use PHPdot\Contracts\Database\AfterCommitInterface;
 use PHPdot\Contracts\Database\TransactionInterface;
 use PHPdot\Contracts\Logs\TracerInterface;
 use PHPdot\Database\Connection\ConnectionConfig;
+use PHPdot\Database\Connection\Postgres\Statements\KeepsStatements;
 use PHPdot\Database\Exception\AfterCommitException;
 use PHPdot\Database\Exception\ConnectionException;
 use PHPdot\Database\Exception\DatabaseException;
@@ -155,7 +157,7 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
     private function connect(): void
     {
         try {
-            $this->dbal = DriverManager::getConnection($this->config->dbalParams());
+            $this->dbal = DriverManager::getConnection($this->config->dbalParams(), $this->dbalConfiguration());
             $this->dbal->getNativeConnection();
 
             if ($this->config->driver() === 'sqlite') {
@@ -177,6 +179,19 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
                 $e->getMessage(),
             );
         }
+    }
+
+    /**
+     * On PostgreSQL a connection keeps the statements it prepares, unless told to keep none.
+     *
+     * @return Configuration
+     */
+    private function dbalConfiguration(): Configuration
+    {
+        $configuration = new Configuration();
+        $kept = $this->config->options()->keptStatements;
+
+        return $this->config->driver() === 'pgsql' && $kept > 0 ? $configuration->setMiddlewares([new KeepsStatements($kept)]) : $configuration;
     }
 
     /**
@@ -340,8 +355,8 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
      *   `RESET ALL`, and row security reads the role), then `RESET ALL`: every
      *   setting a borrower changed with `SET` or `set_config(..., false)`,
      *   whatever its name, goes back to the value the session started with.
-     *   Not `DISCARD ALL`: that also drops prepared statements and temporary
-     *   tables. The client encoding is set again afterwards: the driver sets
+     *   Not `DISCARD ALL`: that also drops the prepared statements the
+     *   connection keeps, and temporary tables. The client encoding is set again afterwards: the driver sets
      *   it with `SET NAMES` after connecting, which `RESET ALL` undoes.
      * - SQLite: `PRAGMA foreign_keys = ON` again, the one setting connect()
      *   makes. Other pragmas, attached databases and temporary tables can
@@ -1345,7 +1360,7 @@ final class DatabaseConnection implements TransactionInterface, AfterCommitInter
         }
 
         try {
-            $this->readDbal = DriverManager::getConnection($params);
+            $this->readDbal = DriverManager::getConnection($params, $this->dbalConfiguration());
             $this->readDbal->getNativeConnection();
 
             $this->readApplied = [];
