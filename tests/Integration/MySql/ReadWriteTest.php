@@ -29,9 +29,9 @@ final class ReadWriteTest extends MySqlTestCase
         $this->rwDb = new DatabaseConnection(new MySqlConfig(
             host: self::env('MYSQL_HOST', '127.0.0.1'),
             port: (int) self::env('MYSQL_PORT', '3306'),
-            database: 'phpdot_test',
-            username: 'root',
-            password: 'root',
+            database: self::env('MYSQL_DB', 'phpdot_test'),
+            username: self::env('MYSQL_USER', 'root'),
+            password: self::env('MYSQL_PASS', 'root'),
             options: new ConnectionOptions(
                 read: [
                     ['host' => self::env('MYSQL_HOST', '127.0.0.1'), 'port' => (int) self::env('MYSQL_PORT', '3306')],

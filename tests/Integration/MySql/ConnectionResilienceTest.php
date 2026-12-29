@@ -26,9 +26,9 @@ final class ConnectionResilienceTest extends MySqlTestCase
         $fresh = new \PHPdot\Database\DatabaseConnection(new \PHPdot\Database\Connection\MySql\MySqlConfig(
             host: self::env('MYSQL_HOST', '127.0.0.1'),
             port: (int) self::env('MYSQL_PORT', '3306'),
-            database: 'phpdot_test',
-            username: 'root',
-            password: 'root',
+            database: self::env('MYSQL_DB', 'phpdot_test'),
+            username: self::env('MYSQL_USER', 'root'),
+            password: self::env('MYSQL_PASS', 'root'),
         ));
 
         self::assertFalse($fresh->isConnected());
@@ -40,9 +40,9 @@ final class ConnectionResilienceTest extends MySqlTestCase
         $fresh = new \PHPdot\Database\DatabaseConnection(new \PHPdot\Database\Connection\MySql\MySqlConfig(
             host: self::env('MYSQL_HOST', '127.0.0.1'),
             port: (int) self::env('MYSQL_PORT', '3306'),
-            database: 'phpdot_test',
-            username: 'root',
-            password: 'root',
+            database: self::env('MYSQL_DB', 'phpdot_test'),
+            username: self::env('MYSQL_USER', 'root'),
+            password: self::env('MYSQL_PASS', 'root'),
         ));
 
         self::assertFalse($fresh->isConnected());
@@ -127,7 +127,7 @@ final class ConnectionResilienceTest extends MySqlTestCase
     #[Test]
     public function getDatabaseNameReturnsPhpdotTest(): void
     {
-        self::assertSame('phpdot_test', $this->db->getDatabaseName());
+        self::assertSame(self::env('MYSQL_DB', 'phpdot_test'), $this->db->getDatabaseName());
     }
 
     #[Test]

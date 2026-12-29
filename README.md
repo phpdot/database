@@ -21,9 +21,10 @@ driver-specific grammars.
 |---|---|
 | PHP | `>= 8.5` |
 | `doctrine/dbal` | `^4.4` |
-| `phpdot/console` | `^0.7` |
-| `phpdot/contracts` | `^0.7` |
-| `phpdot/path` | `^0.7` |
+| `phpdot/console` | `^0.8` |
+| `phpdot/contracts` | `^0.8` |
+| `phpdot/path` | `^0.8` |
+| `psr/container` | `^2.0` |
 | `symfony/console` | `^8.0` |
 
 `phpdot/pool` (with `ext-swoole`) is a suggestion: in an application every connection is pooled (below), and
