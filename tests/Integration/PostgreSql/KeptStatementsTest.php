@@ -175,6 +175,47 @@ final class KeptStatementsTest extends PostgreSqlTestCase
     }
 
     #[Test]
+    public function aTextTheServerCannotReadIsRefusedByAQueryPlannedWithItsValuesToo(): void
+    {
+        foreach (["x\xffy", "a\xc3", "\xff' OR true -- "] as $text) {
+            foreach (['', ' ' . KeptStatements::WITH_VALUES] as $marked) {
+                try {
+                    $this->db->select('SELECT id FROM kept_notes WHERE owner <> ?' . $marked, [$text]);
+                    self::fail('it is no text' . $marked);
+                } catch (QueryException) {
+                }
+            }
+        }
+
+        self::assertSame('ann', $this->db->selectOne(self::MINE . ' ' . KeptStatements::WITH_VALUES, [1])['owner'] ?? null, 'the next one is asked as ever');
+    }
+
+    #[Test]
+    public function aWritePlannedWithItsValuesIsDoneOrRefused(): void
+    {
+        $sql = 'UPDATE kept_notes SET owner = ? WHERE id = ? ' . KeptStatements::WITH_VALUES;
+        self::assertSame(1, $this->db->affectingStatement($sql, ["o'ne", 1]));
+
+        foreach ([false, true] as $isInside) {
+            if ($isInside) {
+                $this->db->beginTransaction();
+            }
+
+            try {
+                $this->db->affectingStatement($sql, ["x\xffy", 1]);
+                self::fail('it is no text');
+            } catch (QueryException) {
+            }
+
+            if ($isInside) {
+                $this->db->rollBack();
+            }
+        }
+
+        self::assertSame("o'ne", $this->db->selectOne('SELECT owner FROM kept_notes WHERE id = ?', [1])['owner'] ?? null);
+    }
+
+    #[Test]
     public function theyOutliveTheBorrower(): void
     {
         $this->db->select(self::MINE, [1]);

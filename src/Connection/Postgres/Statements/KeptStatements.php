@@ -26,10 +26,14 @@ namespace PHPdot\Database\Connection\Postgres\Statements;
 
 use Doctrine\DBAL\Driver\Connection;
 use Doctrine\DBAL\Driver\Exception;
+use Doctrine\DBAL\Driver\PDO\Exception as PdoRefusal;
+use Doctrine\DBAL\Driver\PDO\Result as PdoResult;
+use Doctrine\DBAL\Driver\PDO\Statement as PdoStatement;
 use Doctrine\DBAL\Driver\Result;
 use Doctrine\DBAL\ParameterType;
 use PDO;
 use Pdo\Pgsql;
+use PDOException;
 
 final class KeptStatements
 {
@@ -210,23 +214,38 @@ final class KeptStatements
      * A number goes as text, as it does when it is sent apart: the driver would write it unquoted, and behind a minus a
      * negative one would begin a comment, with whatever the next value holds read as SQL.
      *
+     * A value the driver cannot quote (a text that is not valid UTF-8) makes it send nothing and answer false, without an
+     * exception. Left so, a read would find no rows and a write would be done that never was.
+     *
      * @param array<int|string, array{mixed, ParameterType}> $values
+     *
+     * @throws Exception What the server refuses, and what was never sent to it
      */
     private function withItsValues(string $sql, array $values): Result
     {
-        foreach ($values as $param => [$value, $type]) {
-            if ($type === ParameterType::INTEGER && $value !== null) {
-                $values[$param] = [is_bool($value) ? (string) (int) $value : $value, ParameterType::STRING];
-            }
-        }
-
-        $this->native->setAttribute(PDO::ATTR_EMULATE_PREPARES, true);
-
         try {
-            return $this->once($sql, $values);
-        } finally {
-            $this->native->setAttribute(PDO::ATTR_EMULATE_PREPARES, false);
+            $native = $this->native->prepare($sql, [PDO::ATTR_EMULATE_PREPARES => true]);
+
+            if ($native !== false) {
+                $statement = new PdoStatement($native);
+
+                foreach ($values as $param => [$value, $type]) {
+                    if ($type === ParameterType::INTEGER && $value !== null) {
+                        [$value, $type] = [is_bool($value) ? (string) (int) $value : $value, ParameterType::STRING];
+                    }
+
+                    $statement->bindValue($param, $value, $type);
+                }
+
+                if ($native->execute()) {
+                    return new PdoResult($native);
+                }
+            }
+        } catch (PDOException $refused) {
+            throw PdoRefusal::new($refused);
         }
+
+        throw PdoRefusal::new(new PDOException('A value cannot be written into the statement, so it was not sent.'));
     }
 
     /**
