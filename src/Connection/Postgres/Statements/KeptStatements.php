@@ -207,10 +207,19 @@ final class KeptStatements
      * The driver quotes the values into the statement. Sent apart from it, they are not looked at where the server is told
      * to plan for any value (`plan_cache_mode = force_generic_plan`), a statement nobody keeps included.
      *
+     * A number goes as text, as it does when it is sent apart: the driver would write it unquoted, and behind a minus a
+     * negative one would begin a comment, with whatever the next value holds read as SQL.
+     *
      * @param array<int|string, array{mixed, ParameterType}> $values
      */
     private function withItsValues(string $sql, array $values): Result
     {
+        foreach ($values as $param => [$value, $type]) {
+            if ($type === ParameterType::INTEGER && $value !== null) {
+                $values[$param] = [is_bool($value) ? (string) (int) $value : $value, ParameterType::STRING];
+            }
+        }
+
         $this->native->setAttribute(PDO::ATTR_EMULATE_PREPARES, true);
 
         try {

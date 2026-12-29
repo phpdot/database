@@ -147,6 +147,33 @@ final class KeptStatementsTest extends PostgreSqlTestCase
         self::assertSame($asked, $this->db->selectOne($sql . ' ' . KeptStatements::WITH_VALUES, $values));
     }
 
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function first(): iterable
+    {
+        yield 'a negative number' => [-3];
+        yield 'a number' => [3];
+        yield 'the smallest there is' => [PHP_INT_MIN + 1];
+        yield 'one with a part' => [-1.5];
+        yield 'one as text' => ['-3'];
+        yield 'nothing' => [null];
+    }
+
+    #[Test]
+    #[DataProvider('first')]
+    public function noValueOfAQueryPlannedWithThemIsReadAsSql(mixed $first): void
+    {
+        $sql = 'SELECT 10 -?::numeric AS n, ?::text AS a, ?::bool AS b, -?::numeric AS m';
+
+        foreach (["\n , 'read as SQL' AS a, true AS b, 1 AS m -- ", '*/ /*', "'", '\\', '$1'] as $text) {
+            $values = [$first, $text, true, $first];
+            $asked = $this->db->selectOne($sql, $values);
+            self::assertSame($text, $asked['a'] ?? null);
+            self::assertSame($asked, $this->db->selectOne($sql . ' ' . KeptStatements::WITH_VALUES, $values));
+        }
+    }
+
     #[Test]
     public function theyOutliveTheBorrower(): void
     {
